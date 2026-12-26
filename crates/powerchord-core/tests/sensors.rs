@@ -348,14 +348,21 @@ fn the_discrete_gpu_temperature_comes_from_that_gpu() {
     tree.hwmon(9, "amdgpu", DGPU, &[("temp1_input", "71000"), ("temp2_input", "83000")]);
     let channels = all(&tree);
     assert_eq!(select_gpu_temp(&channels, GpuPower::Active, bdf, None).value, Some(71.0));
-    let nvml = select_gpu_temp(&channels, GpuPower::Active, bdf, Some(68.0));
+    let nvml_at = |temp: f32, secs| Some((temp, Duration::from_secs(secs)));
+    let nvml = select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(68.0, 0));
     assert_eq!((nvml.value, nvml.source.as_deref()), (Some(68.0), Some("nvml")));
     assert_eq!(
-        select_gpu_temp(&channels, GpuPower::Suspended, bdf, Some(68.0)).status,
+        select_gpu_temp(&channels, GpuPower::Suspended, bdf, nvml_at(68.0, 0)).status,
         SampleStatus::Suspended
     );
     // NVML's error value is not a temperature.
-    assert_eq!(select_gpu_temp(&channels, GpuPower::Active, bdf, Some(0.0)).value, Some(71.0));
+    assert_eq!(select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(0.0, 0)).value, Some(71.0));
+    // An old driver reading must not hide a live sensor, and alone it is only stale.
+    let live = select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(40.0, 30));
+    assert_eq!(live.valid_value(), Some(71.0));
+    let old = select_gpu_temp(&[], GpuPower::Active, bdf, nvml_at(40.0, 30));
+    assert_eq!((old.status, old.age_ms), (SampleStatus::Stale, Some(30_000)));
+    assert_eq!(old.valid_value(), None);
 }
 
 #[test]

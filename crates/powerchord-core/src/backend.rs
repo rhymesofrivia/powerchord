@@ -55,6 +55,13 @@ pub trait HardwareBackend: Send {
     fn set_boot_sound(&mut self, enabled: bool) -> Result<(), CoreError>;
     fn set_theme(&mut self, theme: ThemeId) -> Result<(), CoreError>;
 
+    /// One-shot repair: drops a GPU clock lock left behind by an older PowerChord version.
+    fn reset_gpu_clocks(&mut self) -> Result<(), CoreError> {
+        Err(CoreError::InvalidParameter(
+            "GPU saat kilidi sıfırlama bu ortamda desteklenmiyor".to_string(),
+        ))
+    }
+
     fn release_dgpu_process(&mut self, pid: u32) -> Result<(), CoreError>;
 
     // Simulation controls (no-op or unsupported on real hardware backends in future phases).

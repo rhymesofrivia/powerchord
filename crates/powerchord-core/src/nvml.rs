@@ -2,8 +2,11 @@ use std::ffi::{c_char, c_uint, c_ulonglong, c_void, CStr, CString};
 
 use libloading::Library;
 
+use crate::gpu_power::{PowerLimitError, PowerLimits};
+
 const NVML_SUCCESS: c_uint = 0;
 const NVML_ERROR_NOT_SUPPORTED: c_uint = 3;
+const NVML_ERROR_NO_PERMISSION: c_uint = 4;
 const NVML_ERROR_INSUFFICIENT_SIZE: c_uint = 7;
 const NVML_TEMPERATURE_GPU: c_uint = 0;
 
@@ -36,29 +39,46 @@ type FnDeviceGetUtilizationRates =
 type FnDeviceGetPowerLimitConstraints =
     unsafe extern "C" fn(NvmlDevice, *mut c_uint, *mut c_uint) -> c_uint;
 type FnDeviceSetPowerLimit = unsafe extern "C" fn(NvmlDevice, c_uint) -> c_uint;
-type FnDeviceSetGpuLockedClocks = unsafe extern "C" fn(NvmlDevice, c_uint, c_uint) -> c_uint;
+type FnDeviceGetMilliwatts = unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> c_uint;
 type FnDeviceResetGpuLockedClocks = unsafe extern "C" fn(NvmlDevice) -> c_uint;
 type FnDeviceGetRunningProcesses =
     unsafe extern "C" fn(NvmlDevice, *mut c_uint, *mut NvmlProcessInfo) -> c_uint;
 
 /// Live telemetry queried from `libnvidia-ml.so.1` ONLY when the dGPU is already `D0` (`active`).
+/// `None` means the driver did not provide the reading.
 #[derive(Debug, Clone, Default)]
 pub struct NvmlTelemetry {
     pub name: Option<String>,
-    pub temp_c: f32,
-    pub power_w: f32,
-    pub gpu_usage_pct: f32,
-    pub min_power_limit_w: Option<u16>,
-    pub max_power_limit_w: Option<u16>,
+    pub temp_c: Option<f32>,
+    pub power_w: Option<f32>,
+    pub gpu_usage_pct: Option<f32>,
     pub processes: Vec<(u32, u32)>, // (pid, vram_mb)
 }
 
-/// Outcome of applying a TGP cap via NVML (or clock-lock fallback on mobile VBIOS).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TgpApplyOutcome {
-    PowerLimitSet { watts: u16 },
-    ClockLockFallback { max_mhz: u32 },
-    ClockLockReset,
+/// NVML operations used by the backend, so tests can run against a fake driver.
+///
+/// Callers MUST verify PCI `runtime_status == "active"` before every call: even a read can wake
+/// a suspended GPU. All power values are milliwatts, exactly as the driver reports them.
+pub trait NvmlApi: Send {
+    fn query_telemetry(&self, pci_bdf: &str) -> Option<NvmlTelemetry>;
+    fn power_limits(&self, pci_bdf: &str) -> Result<PowerLimits, PowerLimitError>;
+    fn set_power_limit_mw(&self, pci_bdf: &str, milliwatts: u32) -> Result<(), PowerLimitError>;
+    /// Drops a clock lock left behind by an older PowerChord version. There is deliberately no
+    /// way to set one: a clock cap does not guarantee watts and NVML cannot report the previous
+    /// lock, so it could not be restored.
+    fn reset_locked_clocks(&self, pci_bdf: &str) -> Result<(), PowerLimitError>;
+}
+
+/// Creates an NVML connection. Only called while the selected GPU is already active.
+pub type NvmlLoader = Box<dyn Fn() -> Option<Box<dyn NvmlApi>> + Send>;
+
+fn check(rc: c_uint) -> Result<(), PowerLimitError> {
+    match rc {
+        NVML_SUCCESS => Ok(()),
+        NVML_ERROR_NOT_SUPPORTED => Err(PowerLimitError::NotSupported),
+        NVML_ERROR_NO_PERMISSION => Err(PowerLimitError::PermissionDenied),
+        code => Err(PowerLimitError::Other(format!("NVML hata kodu {code}"))),
+    }
 }
 
 /// Dynamically loaded NVML wrapper. Safe to omit on non-NVIDIA systems.
@@ -78,9 +98,10 @@ impl NvmlClient {
             .or_else(|_| unsafe { Library::new("/usr/lib/libnvidia-ml.so.1") })
             .ok()?;
 
-        let init: libloading::Symbol<'_, FnInit> = unsafe { lib.get(b"nvmlInit_v2\0") }
-            .or_else(|_| unsafe { lib.get(b"nvmlInit\0") })
-            .ok()?;
+        // v2 initializes GPUs on demand. The older entry point attaches to every GPU at once and
+        // would wake other suspended ones, so it is not used as a fallback.
+        let init: libloading::Symbol<'_, FnInit> =
+            unsafe { lib.get(b"nvmlInit_v2\0") }.ok()?;
 
         if unsafe { init() } != NVML_SUCCESS {
             return None;
@@ -141,15 +162,28 @@ impl NvmlClient {
             .collect()
     }
 
-    /// Queries GPU temperature, wattage, utilization, power limits, and active PIDs.
-    pub fn query_telemetry(&self, pci_bdf: &str) -> Option<NvmlTelemetry> {
+    fn require_handle(&self, pci_bdf: &str) -> Result<NvmlDevice, PowerLimitError> {
+        self.device_handle(pci_bdf)
+            .ok_or_else(|| PowerLimitError::Other(format!("NVML aygıtı açılamadı: {pci_bdf}")))
+    }
+
+    fn read_milliwatts(&self, dev: NvmlDevice, symbol: &[u8]) -> Option<u32> {
+        let get = unsafe { self.lib.get::<FnDeviceGetMilliwatts>(symbol) }.ok()?;
+        let mut mw: c_uint = 0;
+        (unsafe { get(dev, &mut mw) } == NVML_SUCCESS).then_some(mw)
+    }
+}
+
+impl NvmlApi for NvmlClient {
+    /// Queries GPU temperature, wattage, utilization, and active PIDs.
+    fn query_telemetry(&self, pci_bdf: &str) -> Option<NvmlTelemetry> {
         let dev = self.device_handle(pci_bdf)?;
         let mut out = NvmlTelemetry::default();
 
         if let Ok(get_name) =
             unsafe { self.lib.get::<FnDeviceGetName>(b"nvmlDeviceGetName\0") }
         {
-            let mut buf = [0i8; 96];
+            let mut buf = [0 as c_char; 96];
             if unsafe { get_name(dev, buf.as_mut_ptr(), buf.len() as c_uint) } == NVML_SUCCESS {
                 if let Ok(name) = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str() {
                     out.name = Some(name.trim().to_string());
@@ -162,7 +196,7 @@ impl NvmlClient {
         {
             let mut temp: c_uint = 0;
             if unsafe { get_temp(dev, NVML_TEMPERATURE_GPU, &mut temp) } == NVML_SUCCESS {
-                out.temp_c = temp as f32;
+                out.temp_c = Some(temp as f32);
             }
         }
 
@@ -171,7 +205,7 @@ impl NvmlClient {
         {
             let mut mw: c_uint = 0;
             if unsafe { get_power(dev, &mut mw) } == NVML_SUCCESS {
-                out.power_w = mw as f32 / 1000.0;
+                out.power_w = Some(mw as f32 / 1000.0);
             }
         }
 
@@ -181,19 +215,7 @@ impl NvmlClient {
         } {
             let mut util = NvmlUtilization::default();
             if unsafe { get_util(dev, &mut util) } == NVML_SUCCESS {
-                out.gpu_usage_pct = util.gpu as f32;
-            }
-        }
-
-        if let Ok(get_constraints) = unsafe {
-            self.lib
-                .get::<FnDeviceGetPowerLimitConstraints>(b"nvmlDeviceGetPowerManagementLimitConstraints\0")
-        } {
-            let mut min_mw: c_uint = 0;
-            let mut max_mw: c_uint = 0;
-            if unsafe { get_constraints(dev, &mut min_mw, &mut max_mw) } == NVML_SUCCESS {
-                out.min_power_limit_w = Some((min_mw / 1000) as u16);
-                out.max_power_limit_w = Some((max_mw / 1000) as u16);
+                out.gpu_usage_pct = Some(util.gpu as f32);
             }
         }
 
@@ -212,63 +234,45 @@ impl NvmlClient {
         Some(out)
     }
 
-    /// Maps target TGP (45..140W) to a locked clock ceiling (900..2400 MHz) for mobile VBIOS fallback.
-    pub fn watts_to_clock_cap_mhz(watts: u16) -> u32 {
-        let clamped = watts.clamp(45, 140) as f32;
-        let ratio = (clamped - 45.0) / (140.0 - 45.0);
-        (900.0 + ratio * (2400.0 - 900.0)).round() as u32
+    fn power_limits(&self, pci_bdf: &str) -> Result<PowerLimits, PowerLimitError> {
+        let dev = self.require_handle(pci_bdf)?;
+        let mut limits = PowerLimits {
+            current_mw: self.read_milliwatts(dev, b"nvmlDeviceGetPowerManagementLimit\0"),
+            default_mw: self.read_milliwatts(dev, b"nvmlDeviceGetPowerManagementDefaultLimit\0"),
+            enforced_mw: self.read_milliwatts(dev, b"nvmlDeviceGetEnforcedPowerLimit\0"),
+            ..PowerLimits::default()
+        };
+        let get = unsafe {
+            self.lib.get::<FnDeviceGetPowerLimitConstraints>(
+                b"nvmlDeviceGetPowerManagementLimitConstraints\0",
+            )
+        }
+        .map_err(|_| PowerLimitError::NotSupported)?;
+        let (mut min_mw, mut max_mw): (c_uint, c_uint) = (0, 0);
+        check(unsafe { get(dev, &mut min_mw, &mut max_mw) })?;
+        limits.min_mw = Some(min_mw);
+        limits.max_mw = Some(max_mw);
+        Ok(limits)
     }
 
-    /// Applies power limit via NVML, falling back to GPU locked clocks if VBIOS returns `NotSupported`.
-    pub fn set_power_limit_or_clocks(
-        &self,
-        pci_bdf: &str,
-        watts: u16,
-    ) -> Result<TgpApplyOutcome, String> {
-        let dev = self
-            .device_handle(pci_bdf)
-            .ok_or_else(|| format!("NVML handle unavailable for {pci_bdf}"))?;
-
-        if let Ok(set_limit) = unsafe {
+    fn set_power_limit_mw(&self, pci_bdf: &str, milliwatts: u32) -> Result<(), PowerLimitError> {
+        let dev = self.require_handle(pci_bdf)?;
+        let set = unsafe {
             self.lib
                 .get::<FnDeviceSetPowerLimit>(b"nvmlDeviceSetPowerManagementLimit\0")
-        } {
-            let rc = unsafe { set_limit(dev, (watts as c_uint) * 1000) };
-            if rc == NVML_SUCCESS {
-                return Ok(TgpApplyOutcome::PowerLimitSet { watts });
-            }
-            if rc != NVML_ERROR_NOT_SUPPORTED {
-                return Err(format!("nvmlDeviceSetPowerManagementLimit failed (code {rc})"));
-            }
         }
+        .map_err(|_| PowerLimitError::NotSupported)?;
+        check(unsafe { set(dev, milliwatts) })
+    }
 
-        // Fallback for mobile RTX 4060 VBIOSes where direct wattage caps are not supported.
-        if watts >= 140 {
-            let reset_clocks: libloading::Symbol<'_, FnDeviceResetGpuLockedClocks> = unsafe {
-                self.lib
-                    .get(b"nvmlDeviceResetGpuLockedClocks\0")
-                    .map_err(|e| format!("NVML clock reset symbol missing: {e}"))?
-            };
-            let rc = unsafe { reset_clocks(dev) };
-            if rc == NVML_SUCCESS {
-                Ok(TgpApplyOutcome::ClockLockReset)
-            } else {
-                Err(format!("nvmlDeviceResetGpuLockedClocks failed (code {rc})"))
-            }
-        } else {
-            let max_mhz = Self::watts_to_clock_cap_mhz(watts);
-            let set_clocks: libloading::Symbol<'_, FnDeviceSetGpuLockedClocks> = unsafe {
-                self.lib
-                    .get(b"nvmlDeviceSetGpuLockedClocks\0")
-                    .map_err(|e| format!("NVML clock lock symbol missing: {e}"))?
-            };
-            let rc = unsafe { set_clocks(dev, 210, max_mhz) };
-            if rc == NVML_SUCCESS {
-                Ok(TgpApplyOutcome::ClockLockFallback { max_mhz })
-            } else {
-                Err(format!("nvmlDeviceSetGpuLockedClocks failed (code {rc})"))
-            }
+    fn reset_locked_clocks(&self, pci_bdf: &str) -> Result<(), PowerLimitError> {
+        let dev = self.require_handle(pci_bdf)?;
+        let reset = unsafe {
+            self.lib
+                .get::<FnDeviceResetGpuLockedClocks>(b"nvmlDeviceResetGpuLockedClocks\0")
         }
+        .map_err(|_| PowerLimitError::NotSupported)?;
+        check(unsafe { reset(dev) })
     }
 }
 

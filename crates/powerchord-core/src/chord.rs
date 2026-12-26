@@ -164,7 +164,12 @@ pub struct ChordProfile {
     pub cpu_boost: bool,
     pub platform_profile: PlatformProfile,
     pub dgpu_policy: DgpuPolicy,
+    /// GPU power target in watts. A request, not a device limit; `0` keeps the firmware default.
     pub dgpu_tgp_limit_w: u16,
+    /// Set once the user chooses the target. The built-in numbers describe the reference machine
+    /// and are never applied to other hardware on their own.
+    #[serde(default)]
+    pub dgpu_tgp_user_set: bool,
     pub display_refresh_hz: u16,
     #[serde(default)]
     pub brightness_pct: Option<u8>,
@@ -186,6 +191,7 @@ impl ChordProfile {
                 platform_profile: PlatformProfile::LowPower,
                 dgpu_policy: DgpuPolicy::Sleep,
                 dgpu_tgp_limit_w: 45,
+                dgpu_tgp_user_set: false,
                 display_refresh_hz: 60,
                 brightness_pct: None,
                 deep_power_save: true,
@@ -201,6 +207,7 @@ impl ChordProfile {
                 platform_profile: PlatformProfile::Balanced,
                 dgpu_policy: DgpuPolicy::OnDemand,
                 dgpu_tgp_limit_w: 70,
+                dgpu_tgp_user_set: false,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,
@@ -216,6 +223,7 @@ impl ChordProfile {
                 platform_profile: PlatformProfile::Performance,
                 dgpu_policy: DgpuPolicy::Active,
                 dgpu_tgp_limit_w: 140,
+                dgpu_tgp_user_set: false,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,
@@ -231,6 +239,7 @@ impl ChordProfile {
                 platform_profile: PlatformProfile::Balanced,
                 dgpu_policy: DgpuPolicy::Active,
                 dgpu_tgp_limit_w: 90,
+                dgpu_tgp_user_set: false,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,
@@ -240,5 +249,13 @@ impl ChordProfile {
                 gpu_fan_curve: FanCurve::quiet_llm_gpu(),
             },
         }
+    }
+
+    /// Whether the GPU power target was chosen by the user. Files from older versions have no
+    /// marker: there, any value other than the built-in one must have been chosen.
+    pub fn has_chosen_gpu_power(&self) -> bool {
+        self.dgpu_tgp_limit_w > 0
+            && (self.dgpu_tgp_user_set
+                || self.dgpu_tgp_limit_w != Self::default_for(self.id).dgpu_tgp_limit_w)
     }
 }

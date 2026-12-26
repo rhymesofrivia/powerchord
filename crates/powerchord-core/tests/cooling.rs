@@ -6,7 +6,7 @@ use common::{HookClock, TestClock, Tree, DGPU, FAN_SPEED, K10TEMP};
 use powerchord_core::cooling::{REASSERT_INTERVAL_TICKS, REASSERT_TICKS, RECOVERY_TICKS};
 use powerchord_core::{
     restore_firmware_fans, ChordId, FanControlState, FanControlStatus, FanMode, FanRestoreOutcome,
-    HardwareBackend, LinuxStandardBackend, SampleStatus, SensorTelemetry,
+    HardwareBackend, LinuxStandardBackend, PowerChordConfig, SampleStatus, SensorTelemetry,
 };
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -551,6 +551,41 @@ fn a_fan_driver_loaded_later_is_found_and_reset() {
         assert!(ticks.is_some(), "not found within {limit} ticks after {delay}");
         assert!(backend.snapshot().capabilities.has_custom_fan_curve);
         assert_eq!(status(&backend).state, FanControlState::Firmware);
+    }
+}
+
+#[test]
+fn a_driver_loaded_later_does_not_replace_saved_preferences() {
+    let limiter = "devices/platform/acer-wmi/nitro_sense/battery_limiter";
+    for saved in [true, false] {
+        let tree = Tree::acer();
+        fs::remove_dir_all(tree.path("devices/platform/acer-wmi")).unwrap();
+        let path = tree.path("config.toml");
+        if saved {
+            let config = PowerChordConfig {
+                battery_charge_limit_80: false,
+                ..PowerChordConfig::default()
+            };
+            config.save_to_path(&path).unwrap();
+        }
+        let mut backend = LinuxStandardBackend::with_roots(
+            tree.sys(),
+            tree.path("no-proc"),
+            Some(path),
+            false,
+            false,
+        );
+        if !saved {
+            // The default asks for the limit; the hardware below has it off.
+            assert!(backend.snapshot().config.battery_charge_limit_80);
+        }
+        tree.write(FAN_SPEED, "0,0\n");
+        tree.write(limiter, if saved { "1\n" } else { "0\n" });
+        for _ in 0..30 {
+            backend.tick();
+        }
+        assert!(backend.snapshot().capabilities.has_battery_charge_limit);
+        assert!(!backend.snapshot().config.battery_charge_limit_80, "saved: {saved}");
     }
 }
 

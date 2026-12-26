@@ -102,6 +102,7 @@ impl AppState {
             IpcRequest::SetBootSound { enabled } => backend.set_boot_sound(enabled),
             IpcRequest::SetTheme { theme } => backend.set_theme(theme),
             IpcRequest::ReleaseDgpuProcess { pid } => backend.release_dgpu_process(pid),
+            IpcRequest::ResetGpuClocks => backend.reset_gpu_clocks(),
             IpcRequest::SetSimHdmi { connected } => backend.set_sim_hdmi(connected),
             IpcRequest::SetSimDiscordHog { enabled } => backend.set_sim_discord_hog(enabled),
             IpcRequest::SetSimAcPower { on_ac } => backend.set_sim_ac_power(on_ac),

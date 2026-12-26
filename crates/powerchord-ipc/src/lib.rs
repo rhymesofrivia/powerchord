@@ -71,6 +71,9 @@ pub enum IpcRequest {
     ReleaseDgpuProcess {
         pid: u32,
     },
+    /// One-shot repair of a GPU clock lock left by an older version. Added after 0.1.0; older
+    /// daemons answer with an "invalid JSON request" error.
+    ResetGpuClocks,
     SetSimHdmi {
         connected: bool,
     },
@@ -233,6 +236,24 @@ mod tests {
 
         server.join().unwrap();
         let _ = std::fs::remove_file(&socket_path);
+    }
+
+    #[test]
+    fn snapshots_from_older_daemons_and_profiles_from_older_clients_still_parse() {
+        let mut backend = MockNitro16Backend::in_memory();
+        let mut old = serde_json::to_value(backend.snapshot()).unwrap();
+        old.as_object_mut().unwrap().remove("controls");
+        let snapshot: SystemSnapshot = serde_json::from_value(old).unwrap();
+        assert!(snapshot.controls.controls.is_empty());
+
+        let mut profile = serde_json::to_value(snapshot.config.active_profile()).unwrap();
+        profile.as_object_mut().unwrap().remove("dgpu_tgp_user_set");
+        let request = serde_json::json!({ "cmd": "update_chord_profile", "profile": profile });
+        let IpcRequest::UpdateChordProfile { profile } = serde_json::from_value(request).unwrap()
+        else {
+            panic!("wrong request");
+        };
+        backend.update_chord_profile(profile).unwrap();
     }
 
     #[test]

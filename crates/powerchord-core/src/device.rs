@@ -8,8 +8,10 @@ pub struct DeviceInfo {
     pub cpu_model: String,
     pub igpu_model: String,
     pub dgpu_model: String,
+    /// Current power-limit bounds of the selected dGPU; `0` while unknown.
     pub dgpu_min_tgp_w: u16,
     pub dgpu_max_tgp_w: u16,
+    /// Combined design capacity; `0` while unknown.
     pub battery_design_wh: f32,
 }
 
@@ -33,6 +35,7 @@ impl DeviceInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCapabilities {
     pub has_dgpu: bool,
+    /// True only after a power limit with known bounds was written and read back on this device.
     pub has_dgpu_tgp_control: bool,
     pub dgpu_wired_outputs: Vec<String>,
     pub has_independent_fans: bool,

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chord::ChordId;
 use crate::config::PowerChordConfig;
+use crate::control::ControlReport;
 use crate::device::{DeviceCapabilities, DeviceInfo};
 use crate::sensors::SensorTelemetry;
 
@@ -133,4 +134,7 @@ pub struct SystemSnapshot {
     #[serde(default)]
     pub read_only: bool,
     pub tick_count: u64,
+    /// Requested/applied/observed state per control. Empty when talking to an older daemon.
+    #[serde(default)]
+    pub controls: ControlReport,
 }

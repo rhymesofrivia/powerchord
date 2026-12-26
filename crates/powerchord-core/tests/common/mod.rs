@@ -41,6 +41,7 @@ impl Tree {
     pub fn with_dgpu(self, status: &str) -> Self {
         self.write(&format!("{DGPU}/vendor"), "0x10de\n");
         self.write(&format!("{DGPU}/class"), "0x030000\n");
+        self.write(&format!("{DGPU}/power/control"), "auto\n");
         self.dgpu_status(status);
         self.link(DGPU, "bus/pci/devices/0000:01:00.0");
         self.link(DGPU, "class/drm/card1/device");

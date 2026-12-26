@@ -35,6 +35,8 @@ use crate::public_names::{
 pub const STALE_RETENTION: Duration = Duration::from_secs(10);
 /// Age after which samples in an unrefreshed snapshot (stalled tick, resume) become stale.
 pub const SNAPSHOT_STALE_AFTER: Duration = Duration::from_secs(5);
+/// How long a driver reading counts as current. An idle GPU is asked less often than every tick.
+pub const NVML_FRESH_FOR: Duration = Duration::from_secs(2);
 
 /// Plausible temperature range. Zero is excluded on purpose: firmware reports it for absent
 /// sensors, and rejecting it only means the firmware keeps control of the fans. The 1 °C floor
@@ -902,28 +904,41 @@ pub fn select_cpu_temp(channels: &[SensorChannel]) -> SensorSample {
 
 /// Picks the discrete GPU temperature.
 ///
-/// `nvml_temp_c` is the reading taken from the running GPU, if any. Otherwise the GPU's own hwmon
-/// device is used, then a vendor or labelled embedded controller sensor.
+/// `nvml` is the last driver reading of the running GPU and its age, if any. Without a current one
+/// the GPU's own hwmon device is used, then a vendor or labelled embedded controller sensor. An
+/// old driver reading is only reported as stale, so it is never used to control anything.
 pub fn select_gpu_temp(
     channels: &[SensorChannel],
     power: GpuPower,
     bdf: Option<&str>,
-    nvml_temp_c: Option<f32>,
+    nvml: Option<(f32, Duration)>,
 ) -> SensorSample {
     match power {
         GpuPower::Suspended => return SensorSample::unavailable(SampleStatus::Suspended),
         GpuPower::Absent => return SensorSample::default(),
         GpuPower::Active | GpuPower::Unknown => {}
     }
-    if let Some(temp) = nvml_temp_c.and_then(plausible_temp) {
-        return SensorSample::valid(temp, "nvml");
+    let nvml = nvml.and_then(|(temp, age)| {
+        let mut sample = SensorSample::valid(plausible_temp(temp)?, "nvml");
+        sample.age_ms = Some(age.as_millis() as u64);
+        if age > NVML_FRESH_FOR {
+            sample.status = SampleStatus::Stale;
+        }
+        Some(sample)
+    });
+    if let Some(sample) = nvml.as_ref().filter(|s| s.valid_value().is_some()) {
+        return sample.clone();
     }
-    channels
+    let other = channels
         .iter()
         .filter(|c| c.may_measure_gpu(bdf))
         .min_by_key(|c| (c.evidence, c.index))
-        .map(|c| SensorSample::from_reading(&c.reading))
-        .unwrap_or_default()
+        .map(|c| SensorSample::from_reading(&c.reading));
+    match (other, nvml) {
+        (Some(other), _) if other.valid_value().is_some() => other,
+        (_, Some(stale)) => stale,
+        (other, None) => other.unwrap_or_default(),
+    }
 }
 
 /// Picks the fan tied to `class` (`CpuFan` or `GpuFan`). Unassigned fans are never used.

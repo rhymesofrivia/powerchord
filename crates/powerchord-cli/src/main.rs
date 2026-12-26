@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use powerchord_core::{
-    normalize_hex6, ChordId, DgpuPowerState, DisplayManager, FanMode, KeyboardConfig, MockWorkload,
+    control_id, normalize_hex6, ChargeLimitKind, ChordId, ControlStatus, ControlValue,
+    DgpuPowerState, DisplayManager, FanMode, KeyboardConfig, MockWorkload,
     RgbEffect, SystemSnapshot,
 };
 use powerchord_ipc::{default_socket_path, send_request, IpcRequest, IpcResponse};
@@ -41,9 +42,25 @@ enum Command {
     Mode { mode: ModeArg },
     /// Switch fan control mode.
     Fan { mode: FanArg },
-    /// Set RTX 4060 TGP Watt limit (45..140).
-    Tgp { watts: u16 },
-    /// Enable or disable 80% battery charge limit.
+    /// Set the GPU power target of the active profile.
+    ///
+    /// The allowed range depends on the GPU, its firmware and the power adapter, and is checked
+    /// by the daemon. `powerchord status` shows it. Requests the device cannot satisfy are
+    /// refused, never rounded to another value.
+    Tgp {
+        /// Watts, or `default` to leave the limit to the firmware.
+        #[arg(value_parser = parse_gpu_watts)]
+        watts: u16,
+    },
+    /// Remove a GPU clock lock left behind by an older PowerChord version (NVIDIA).
+    ///
+    /// Also removes a lock set by other tools. Does not wake a sleeping GPU.
+    #[command(name = "gpu-reset-clocks")]
+    GpuResetClocks,
+    /// Enable or disable the battery charge limit.
+    ///
+    /// 80% where the hardware takes a percentage. Some machines only offer a firmware mode that
+    /// stops at a level of its own; `powerchord status` shows which kind is in use.
     #[command(name = "battery-limit")]
     BatteryLimit { state: OnOff },
     /// Control 4-zone keyboard RGB lighting.
@@ -178,6 +195,74 @@ enum SimAction {
     Workload { workload: WorkloadArg },
 }
 
+fn parse_gpu_watts(raw: &str) -> Result<u16, String> {
+    match raw {
+        "default" => Ok(0),
+        _ => match raw.parse::<u16>() {
+            Ok(watts) if watts > 0 => Ok(watts),
+            _ => Err("expected a whole number of watts or `default`".to_string()),
+        },
+    }
+}
+
+/// Requested GPU power target, what became of it, and the range the device allows right now.
+fn gpu_power_label(snap: &SystemSnapshot) -> String {
+    let watts = |value: &Option<ControlValue>| match value {
+        Some(ControlValue::Number(mw)) => format!("{} W", *mw as f64 / 1000.0),
+        _ => "bilinmiyor".to_string(),
+    };
+    let Some(state) = snap.controls.control(control_id::GPU_POWER_LIMIT) else {
+        return if snap.capabilities.has_dgpu_tgp_control {
+            // Older daemon without control states.
+            format!("istenen {} W", snap.config.active_profile().dgpu_tgp_limit_w)
+        } else {
+            "firmware denetiminde".to_string()
+        };
+    };
+    let mut label = match state.status {
+        ControlStatus::Applied => format!("{} uygulandı", watts(&state.observed)),
+        ControlStatus::FirmwareDefault if state.observed.is_some() => {
+            format!("firmware varsayılanı ({})", watts(&state.observed))
+        }
+        ControlStatus::FirmwareDefault => "firmware varsayılanı".to_string(),
+        ControlStatus::Unsupported => "desteklenmiyor".to_string(),
+        ControlStatus::Deferred if state.requested.is_none() => {
+            format!("özgün sınır geri yüklenmeyi bekliyor (şu an {})", watts(&state.observed))
+        }
+        ControlStatus::Deferred => format!("{} bekliyor", watts(&state.requested)),
+        _ => format!(
+            "istenen {}, okunan {}",
+            watts(&state.requested),
+            watts(&state.observed)
+        ),
+    };
+    if let Some(range) = &state.range {
+        label.push_str(&format!(
+            "  |  Aralık {} – {} W",
+            range.min as f64 / 1000.0,
+            range.max as f64 / 1000.0
+        ));
+    }
+    label
+}
+
+fn charge_limit_label(snap: &SystemSnapshot) -> Option<String> {
+    let limit = snap.controls.battery.charge_limit.as_ref()?;
+    let kind = match (limit.kind, limit.percent) {
+        (ChargeLimitKind::PercentThreshold, Some(pct)) => format!("%{pct} eşiği"),
+        (ChargeLimitKind::PercentThreshold, None) => "yüzde eşiği".to_string(),
+        (ChargeLimitKind::LongLife, _) => "uzun ömür modu (seviyeyi firmware belirler)".into(),
+        (ChargeLimitKind::Conservation, _) => "koruma modu (seviyeyi firmware belirler)".into(),
+        _ => "üretici koruma modu".to_string(),
+    };
+    let state = match limit.enabled {
+        Some(true) => "açık",
+        Some(false) => "kapalı",
+        None => "bilinmiyor",
+    };
+    Some(format!("{state} · {kind}"))
+}
+
 fn print_snapshot(snap: &SystemSnapshot) {
     let t = &snap.telemetry;
     let profile = snap.config.active_profile();
@@ -188,7 +273,21 @@ fn print_snapshot(snap: &SystemSnapshot) {
     let eta = t
         .estimated_hours_remaining
         .map(|h| format!("{h:.1} sa"))
-        .unwrap_or_else(|| "Şarjda".to_string());
+        .unwrap_or_else(|| if t.on_ac_power { "Şarjda" } else { "-" }.to_string());
+
+    // Validity comes from the additive report; an older daemon does not send one.
+    let battery = &snap.controls.battery;
+    let has_report = snap.controls != Default::default();
+    let battery_pct = if has_report && battery.pct.is_none() {
+        "bilinmiyor".to_string()
+    } else {
+        format!("{:.0}%", t.battery_pct)
+    };
+    let supply = match (has_report, battery.external_power) {
+        (true, None) => "Güç kaynağı bilinmiyor",
+        _ if t.on_ac_power => "AC Şarjda",
+        _ => "Pilde",
+    };
 
     println!("PowerChord — {} {}", snap.device.vendor, snap.device.model);
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
@@ -212,18 +311,20 @@ fn print_snapshot(snap: &SystemSnapshot) {
     );
     if t.dgpu_power_state == DgpuPowerState::D3Cold {
         println!(
-            "  dGPU ({})  : {}  |  TGP {}W",
-            snap.device.dgpu_model, dgpu_label, profile.dgpu_tgp_limit_w
+            "  dGPU ({})  : {}",
+            snap.device.dgpu_model, dgpu_label
         );
     } else {
         println!(
-            "  dGPU ({})  : {:.1} °C  |  Yük {:.0}%  |  {}  |  TGP {}W",
+            "  dGPU ({})  : {:.1} °C  |  Yük {:.0}%  |  {}",
             snap.device.dgpu_model,
             t.gpu_temp_c,
             t.gpu_usage_pct,
-            dgpu_label,
-            profile.dgpu_tgp_limit_w
+            dgpu_label
         );
+    }
+    if snap.capabilities.has_dgpu {
+        println!("  GPU güç hedefi: {}", gpu_power_label(snap));
     }
     println!(
         "  Fanlar        : Mod {}  |  {}",
@@ -231,12 +332,12 @@ fn print_snapshot(snap: &SystemSnapshot) {
         diagnostics::fan_summary(t)
     );
     println!(
-        "  Pil           : {:.0}%  |  {}  |  {:.1} W  |  Kalan: {}",
-        t.battery_pct,
-        if t.on_ac_power { "AC Şarjda" } else { "Pilde" },
-        t.battery_power_w,
-        eta
+        "  Pil           : {battery_pct}  |  {supply}  |  {:.1} W  |  Kalan: {eta}",
+        t.battery_power_w
     );
+    if let Some(limit) = charge_limit_label(snap) {
+        println!("  Şarj sınırı   : {limit}");
+    }
     println!("  Ekran Yenileme: {} Hz", t.active_refresh_hz);
     if snap.is_mock {
         println!(
@@ -355,6 +456,7 @@ fn main() -> ExitCode {
         ),
         Command::Fan { mode } => (IpcRequest::SetFanMode { mode: mode.into() }, false),
         Command::Tgp { watts } => (IpcRequest::SetDgpuTgpLimit { watts }, false),
+        Command::GpuResetClocks => (IpcRequest::ResetGpuClocks, false),
         Command::BatteryLimit { state } => (
             IpcRequest::SetBatteryChargeLimit80 {
                 enabled: state.as_bool(),
@@ -435,5 +537,29 @@ fn main() -> ExitCode {
             );
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn tgp_help_and_parsing_name_no_fixed_device_range() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("tgp")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        for fixed in ["4060", "45", "140"] {
+            assert!(!help.contains(fixed), "{help}");
+        }
+        assert_eq!(parse_gpu_watts("default"), Ok(0));
+        // Ranges are the daemon's decision, per device.
+        assert_eq!(parse_gpu_watts("450"), Ok(450));
+        assert!(parse_gpu_watts("0").is_err());
+        assert!(parse_gpu_watts("-5").is_err());
     }
 }
