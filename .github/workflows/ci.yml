@@ -45,7 +45,7 @@ jobs:
           - name: Fedora
             image: fedora:latest
             install: >-
-              dnf install -y cargo clippy curl gcc gcc-c++ git nodejs npm python3 rust ShellCheck
+              dnf install -y cargo clippy curl dbus-daemon gcc gcc-c++ git nodejs npm python3 rust ShellCheck
               util-linux libappindicator-gtk3-devel librsvg2-devel 'pkgconfig(webkit2gtk-4.1)'
           # The image and the rolling repository are not always the same snapshot. `dup` aligns them.
           - name: openSUSE Tumbleweed

@@ -39,8 +39,8 @@ export const api = {
   setBootSound: (enabled: boolean) =>
     invoke<GuiStateResponse>("set_boot_sound", { enabled }),
   setTheme: (theme: ThemeId) => invoke<GuiStateResponse>("set_theme", { theme }),
-  releaseDgpuProcess: (pid: number) =>
-    invoke<GuiStateResponse>("release_dgpu_process", { pid }),
+  releaseDgpuProcess: (pid: number, startTime?: number) =>
+    invoke<GuiStateResponse>("release_dgpu_process", { pid, startTime }),
   setSimHdmi: (connected: boolean) =>
     invoke<GuiStateResponse>("set_sim_hdmi", { connected }),
   setSimDiscordHog: (enabled: boolean) =>

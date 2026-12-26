@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::automation::{ActiveRules, Rule};
 use crate::backend::{CoreError, HardwareBackend};
 use crate::battery::BatterySummary;
 use crate::chord::{ChordId, ChordProfile, DgpuPolicy, FanMode};
@@ -30,6 +31,7 @@ pub struct MockNitro16Backend {
     config: PowerChordConfig,
     config_path: Option<PathBuf>,
     sim: SimScenarioState,
+    rules: ActiveRules,
     cpu_temp_c: f32,
     gpu_temp_c: f32,
     cpu_usage_pct: f32,
@@ -50,6 +52,7 @@ pub struct MockNitro16Backend {
     warnings: Vec<String>,
     display_report: DisplayReportSlot,
     tick_count: u64,
+    stopping: bool,
 }
 
 impl MockNitro16Backend {
@@ -66,6 +69,7 @@ impl MockNitro16Backend {
             config,
             config_path,
             sim: SimScenarioState::default(),
+            rules: ActiveRules::default(),
             cpu_temp_c: 44.0,
             gpu_temp_c: 42.0,
             cpu_usage_pct: 12.0,
@@ -86,6 +90,7 @@ impl MockNitro16Backend {
             warnings: Vec::new(),
             display_report: DisplayReportSlot::default(),
             tick_count: 0,
+            stopping: false,
         };
         backend.recompute_derived_instant();
         backend
@@ -125,9 +130,9 @@ impl MockNitro16Backend {
         }
     }
 
-    fn persist_config(&self) {
+    fn persist_config(&mut self) {
         if let Some(path) = &self.config_path {
-            let _ = self.config.save_to_path(path);
+            self.config.persist(path);
         }
     }
 
@@ -147,6 +152,7 @@ impl MockNitro16Backend {
                 vram_mb: 145,
                 note: "Donanım hızlandırma / WebGL bağlamı".to_string(),
                 releasable: true,
+                start_time: None,
             });
             reasons.push("discord-phoenix (PID 1939, 145 MB VRAM) dGPU'yu açık tutuyor".to_string());
         }
@@ -159,6 +165,7 @@ impl MockNitro16Backend {
                     vram_mb: 5120,
                     note: "Vulkan 3D Oyun Yükü".to_string(),
                     releasable: false,
+                    start_time: None,
                 });
                 reasons.push("Aktif oyun iş yükü RTX 4060 kullanıyor".to_string());
                 true
@@ -170,6 +177,7 @@ impl MockNitro16Backend {
                     vram_mb: 6840,
                     note: "CUDA Yerel LLM Çıkarımı".to_string(),
                     releasable: false,
+                    start_time: None,
                 });
                 reasons.push("Yerel LLM çıkarımı RTX 4060 üzerinde çalışıyor".to_string());
                 true
@@ -432,6 +440,13 @@ impl MockNitro16Backend {
         self.gpu_fan_rpm = (gpu_pct as f32 / 100.0) * MAX_FAN_RPM;
     }
 
+    fn ensure_running(&self) -> Result<(), CoreError> {
+        if self.stopping {
+            return Err(CoreError::ShuttingDown);
+        }
+        Ok(())
+    }
+
     fn estimate_hours(&self) -> Option<f32> {
         if self.sim.on_ac_power || self.battery_power_w <= 0.1 {
             return None;
@@ -440,24 +455,23 @@ impl MockNitro16Backend {
         Some((remaining_wh / self.battery_power_w).clamp(0.1, 24.0))
     }
 
-    fn apply_automation_for_ac(&mut self, on_ac: bool) {
-        if !on_ac && self.config.automation.auto_low_on_battery {
-            self.config.active_chord = ChordId::Low;
-            self.persist_config();
-        }
+    /// Puts the profile of a chord that has just become active in force.
+    fn chord_switched(&mut self) {
+        self.config.lcd_overdrive = self.config.active_profile().lcd_overdrive;
+        self.cpu_curve_state.reset();
+        self.gpu_curve_state.reset();
+        self.recompute_derived_instant();
     }
 
-    fn apply_automation_for_workload(&mut self, workload: MockWorkload) {
-        match workload {
-            MockWorkload::Gaming if self.config.automation.auto_max_on_gaming => {
-                self.config.active_chord = ChordId::Max;
-                self.persist_config();
-            }
-            MockWorkload::LocalLlm if self.config.automation.auto_max_llm_on_llm => {
-                self.config.active_chord = ChordId::MaxLlm;
-                self.persist_config();
-            }
-            _ => {}
+    fn automatic_chord(&self) -> ChordId {
+        self.rules.chord(&self.config.automation).unwrap_or(self.config.chosen_chord())
+    }
+
+    fn follow_rules(&mut self) {
+        let chord = self.automatic_chord();
+        if !self.config.is_held() && chord != self.config.active_chord {
+            self.config.override_chord(chord);
+            self.chord_switched();
         }
     }
 }
@@ -479,7 +493,7 @@ impl HardwareBackend for MockNitro16Backend {
             capabilities: self.capabilities.clone(),
             config: self.config.clone(),
             active_chord: self.config.active_chord,
-            telemetry: TelemetrySnapshot {
+            telemetry: self.config.annotate(TelemetrySnapshot {
                 cpu_temp_c: (self.cpu_temp_c * 10.0).round() / 10.0,
                 gpu_temp_c: (self.gpu_temp_c * 10.0).round() / 10.0,
                 cpu_usage_pct: (self.cpu_usage_pct * 10.0).round() / 10.0,
@@ -502,7 +516,7 @@ impl HardwareBackend for MockNitro16Backend {
                 display: Some(display),
                 warnings: self.warnings.clone(),
                 sensors: Some(self.simulated_sensors()),
-            },
+            }),
             sim: self.sim.clone(),
             backend_name: "MockNitro16Backend".to_string(),
             is_mock: true,
@@ -512,7 +526,15 @@ impl HardwareBackend for MockNitro16Backend {
         }
     }
 
+    fn shutdown(&mut self) -> Result<(), CoreError> {
+        self.stopping = true;
+        Ok(())
+    }
+
     fn tick(&mut self) {
+        if self.stopping {
+            return;
+        }
         self.tick_count += 1;
 
         let (processes, reasons, dgpu_awake) = self.compute_dgpu_processes_and_reasons();
@@ -576,17 +598,29 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn set_chord(&mut self, chord: ChordId) -> Result<(), CoreError> {
-        self.config.active_chord = chord;
-        let overdrive = self.config.profile(chord).lcd_overdrive;
-        self.config.lcd_overdrive = overdrive;
-        self.cpu_curve_state.reset();
-        self.gpu_curve_state.reset();
+        self.ensure_running()?;
+        self.rules.clear();
+        self.config.choose_chord(chord);
+        self.chord_switched();
         self.persist_config();
-        self.recompute_derived_instant();
         Ok(())
     }
 
+    fn set_chord_hold(&mut self, chord: Option<ChordId>) -> Result<(), CoreError> {
+        self.ensure_running()?;
+        if self.config.apply_hold(chord).is_some() {
+            self.config.override_chord(chord.unwrap_or_else(|| self.automatic_chord()));
+            self.chord_switched();
+        }
+        Ok(())
+    }
+
+    fn chord_hold_active(&self) -> bool {
+        self.config.is_held()
+    }
+
     fn set_fan_mode(&mut self, mode: FanMode) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.active_profile_mut().fan_mode = mode;
         self.cpu_curve_state.reset();
         self.gpu_curve_state.reset();
@@ -598,6 +632,7 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn set_dgpu_tgp_limit(&mut self, watts: u16) -> Result<(), CoreError> {
+        self.ensure_running()?;
         if !(MIN_USER_TGP_W..=MAX_USER_TGP_W).contains(&watts) {
             return Err(CoreError::InvalidParameter(format!(
                 "TGP limit must be between {MIN_USER_TGP_W}W and {MAX_USER_TGP_W}W"
@@ -611,6 +646,7 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn update_chord_profile(&mut self, mut profile: ChordProfile) -> Result<(), CoreError> {
+        self.ensure_running()?;
         profile.dgpu_tgp_limit_w = profile
             .dgpu_tgp_limit_w
             .clamp(MIN_USER_TGP_W, MAX_USER_TGP_W);
@@ -629,6 +665,7 @@ impl HardwareBackend for MockNitro16Backend {
         cpu_curve: FanCurve,
         gpu_curve: FanCurve,
     ) -> Result<(), CoreError> {
+        self.ensure_running()?;
         let profile = self.config.profile_mut(chord);
         profile.cpu_fan_curve = cpu_curve.normalized();
         profile.gpu_fan_curve = gpu_curve.normalized();
@@ -641,18 +678,22 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn set_battery_charge_limit_80(&mut self, enabled: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.battery_charge_limit_80 = enabled;
         self.persist_config();
         Ok(())
     }
 
     fn set_automation(&mut self, automation: AutomationConfig) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.automation = automation;
         self.persist_config();
+        self.follow_rules();
         Ok(())
     }
 
     fn set_keyboard(&mut self, keyboard: KeyboardConfig) -> Result<(), CoreError> {
+        self.ensure_running()?;
         let mut kb = keyboard;
         kb.brightness = kb.brightness.min(100);
         self.config.keyboard = kb;
@@ -661,12 +702,14 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn set_usb_off_charging(&mut self, mode: UsbOffCharging) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.usb_off_charging = mode;
         self.persist_config();
         Ok(())
     }
 
     fn set_lcd_overdrive(&mut self, enabled: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.lcd_overdrive = enabled;
         self.config.active_profile_mut().lcd_overdrive = enabled;
         self.persist_config();
@@ -674,18 +717,27 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn set_boot_sound(&mut self, enabled: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.boot_sound = enabled;
         self.persist_config();
         Ok(())
     }
 
     fn set_theme(&mut self, theme: ThemeId) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.config.theme = theme;
         self.persist_config();
         Ok(())
     }
 
+    fn release_dgpu_process_for(&mut self, pid: u32, _caller_uid: u32) -> Result<(), CoreError> {
+        self.ensure_running()?;
+        // Simulated processes have no owner.
+        self.release_dgpu_process(pid)
+    }
+
     fn release_dgpu_process(&mut self, pid: u32) -> Result<(), CoreError> {
+        self.ensure_running()?;
         if pid == DISCORD_PID && self.sim.discord_gpu_hog {
             self.sim.discord_gpu_hog = false;
             self.recompute_derived_instant();
@@ -695,34 +747,45 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn report_display(&mut self, report: DisplayReport) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.display_report.store(report, Instant::now())
     }
 
     fn set_sim_hdmi(&mut self, connected: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.sim.hdmi_connected = connected;
         self.recompute_derived_instant();
         Ok(())
     }
 
     fn set_sim_discord_hog(&mut self, enabled: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.sim.discord_gpu_hog = enabled;
         self.recompute_derived_instant();
         Ok(())
     }
 
     fn set_sim_ac_power(&mut self, on_ac: bool) -> Result<(), CoreError> {
+        self.ensure_running()?;
         let was_ac = self.sim.on_ac_power;
         self.sim.on_ac_power = on_ac;
-        if was_ac && !on_ac {
-            self.apply_automation_for_ac(on_ac);
+        if was_ac != on_ac {
+            self.rules.set_on_battery(!on_ac);
+            self.follow_rules();
         }
         self.recompute_derived_instant();
         Ok(())
     }
 
     fn set_sim_workload(&mut self, workload: MockWorkload) -> Result<(), CoreError> {
+        self.ensure_running()?;
         self.sim.workload = workload;
-        self.apply_automation_for_workload(workload);
+        self.rules.set_workload(match workload {
+            MockWorkload::Gaming => Some(Rule::Gaming),
+            MockWorkload::LocalLlm => Some(Rule::LocalLlm),
+            _ => None,
+        });
+        self.follow_rules();
         self.recompute_derived_instant();
         Ok(())
     }
@@ -792,6 +855,55 @@ mod tests {
 
         backend.set_sim_workload(MockWorkload::Gaming).unwrap();
         assert_eq!(backend.snapshot().active_chord, ChordId::Max);
+    }
+
+    #[test]
+    fn automation_ends_with_its_reason_and_is_not_saved() {
+        let t = crate::testutil::TempTree::new("mock-auto");
+        let path = t.base.join("config.toml");
+        let saved = || PowerChordConfig::load_from_path(&path).unwrap().active_chord;
+        let mut backend = MockNitro16Backend::new(Some(path.clone()));
+        backend.set_chord(ChordId::Medium).unwrap();
+        backend.set_sim_ac_power(false).unwrap();
+        assert_eq!((backend.snapshot().active_chord, saved()), (ChordId::Low, ChordId::Medium));
+        backend.set_sim_workload(MockWorkload::Gaming).unwrap();
+        assert_eq!((backend.snapshot().active_chord, saved()), (ChordId::Max, ChordId::Medium));
+        backend.set_sim_workload(MockWorkload::Idle).unwrap();
+        assert_eq!(backend.snapshot().active_chord, ChordId::Low);
+        backend.set_sim_ac_power(true).unwrap();
+        assert_eq!(backend.snapshot().active_chord, ChordId::Medium);
+
+        // A manual choice during automation is the user's.
+        backend.set_sim_ac_power(false).unwrap();
+        backend.set_chord(ChordId::Max).unwrap();
+        backend.set_sim_ac_power(true).unwrap();
+        assert_eq!((backend.snapshot().active_chord, saved()), (ChordId::Max, ChordId::Max));
+
+        // A hold wins; what changed meanwhile counts once it ends.
+        backend.set_chord_hold(Some(ChordId::Medium)).unwrap();
+        backend.set_sim_ac_power(false).unwrap();
+        assert_eq!(backend.snapshot().active_chord, ChordId::Medium);
+        backend.set_chord_hold(None).unwrap();
+        assert_eq!((backend.snapshot().active_chord, saved()), (ChordId::Low, ChordId::Max));
+    }
+
+    #[test]
+    fn a_manual_switch_saves_the_overdrive_of_the_chosen_profile() {
+        let t = crate::testutil::TempTree::new("mock-derived");
+        let path = t.base.join("config.toml");
+        let mut backend = MockNitro16Backend::new(Some(path.clone()));
+        for profile in backend.config.profiles.values_mut() {
+            profile.lcd_overdrive = profile.id == ChordId::Max;
+        }
+        let saved = || {
+            let saved = PowerChordConfig::load_from_path(&path).unwrap();
+            (saved.active_chord, saved.lcd_overdrive)
+        };
+        backend.set_chord(ChordId::Max).unwrap();
+        assert_eq!(saved(), (ChordId::Max, true));
+        backend.set_chord_hold(Some(ChordId::Medium)).unwrap();
+        backend.set_chord(ChordId::Low).unwrap();
+        assert_eq!(saved(), (ChordId::Low, false));
     }
 
     #[test]

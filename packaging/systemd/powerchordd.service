@@ -1,19 +1,63 @@
 [Unit]
 Description=PowerChord Laptop Power, Fan and Hybrid dGPU Control Daemon
 After=dbus.service
-Conflicts=power-profiles-daemon.service damx-daemon.service
+# They serve the same D-Bus names or write the same power and fan controls.
+Conflicts=power-profiles-daemon.service tuned-ppd.service tlp.service tlp-pd.service damx-daemon.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/powerchordd --backend linux
 # Also runs after SIGKILL, abort or OOM, where the daemon cannot restore the fans itself.
 ExecStopPost=/usr/bin/powerchordd --restore-firmware-fans
+# The daemon reports every completed control step, normally once a second. If that stops, it is
+# killed, so that ExecStopPost= can return the fans. No request may block for this long.
+WatchdogSec=30
+NotifyAccess=main
+# A stuck daemon cannot answer SIGTERM either. Do not leave the fans alone for the default 90 s.
+TimeoutStopSec=15
 Restart=on-failure
 RestartSec=3
+# The next start finds out there which GPU power limits it still has to restore.
 RuntimeDirectory=powerchord
+RuntimeDirectoryPreserve=yes
 ConfigurationDirectory=powerchord
+
+# File systems. /sys must stay writable, so ProtectKernelTunables= cannot be used.
 ProtectSystem=strict
 ReadWritePaths=/sys /etc/powerchord /run/powerchord
+# The daemon only uses a configuration that nobody but root can write, so it refuses a link from
+# /etc/powerchord/config.toml to a user's file. Homes stay readable so that this is reported,
+# instead of looking like a missing file.
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+
+# DAC_*, SYS_PTRACE: find other users' processes that keep /dev/nvidia* open.
+# KILL: release such a process on its owner's request.
+# NET_ADMIN: Wi-Fi power saving through iw. SYS_ADMIN: required by NVML to set power limits.
+# CHOWN, FOWNER: keep the ownership and mode of the configuration file.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE CAP_KILL CAP_NET_ADMIN CAP_SYS_ADMIN CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+
+# AF_UNIX: clients, D-Bus and logind. AF_NETLINK: iw. The host network namespace is needed for iw.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectHostname=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+
+# Deliberately not set:
+# - PrivateDevices=, DevicePolicy= and ProtectClock= (which implies DeviceAllow=) block /dev/nvidia*.
+# - ProtectProc= and PrivateUsers= hide or remap the processes and peers the daemon must identify.
+# - MemoryDenyWriteExecute= is untested with the proprietary NVML library.
 
 [Install]
 WantedBy=multi-user.target

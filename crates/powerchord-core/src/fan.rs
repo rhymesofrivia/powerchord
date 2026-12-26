@@ -13,6 +13,28 @@ impl FanPoint {
     }
 }
 
+/// Upper bounds accepted from clients and config files.
+pub const MAX_FAN_POINTS: usize = 32;
+pub const MAX_HYSTERESIS_C: u8 = 20;
+
+/// Lowest duty any curve may command at a given temperature.
+///
+/// The curve editor can draw a flat or even all-zero curve, so a hot machine is protected here
+/// rather than by rejecting the curve. The ramp stays below every built-in curve.
+fn thermal_floor_pct(temp_c: f32) -> u8 {
+    const START: (f32, f32) = (75.0, 30.0);
+    const END: (f32, f32) = (95.0, 90.0);
+    if temp_c < START.0 {
+        0
+    } else if temp_c < END.0 {
+        let ratio = (temp_c - START.0) / (END.0 - START.0);
+        (START.1 + ratio * (END.1 - START.1)).round() as u8
+    } else {
+        // Also reached by NaN, which must never slow a fan down.
+        END.1 as u8
+    }
+}
+
 /// Piecewise-linear fan curve with cooling hysteresis to prevent rapid speed hunting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FanCurve {
@@ -62,6 +84,24 @@ impl FanCurve {
         let mut clone = self.clone();
         clone.normalize();
         clone
+    }
+
+    /// Checks the shape of a curve received from a client or read from disk.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.points.len() > MAX_FAN_POINTS {
+            return Err(format!("fan eğrisi en fazla {MAX_FAN_POINTS} nokta içerebilir"));
+        }
+        if self.hysteresis_c > MAX_HYSTERESIS_C {
+            return Err(format!("fan histerezisi en fazla {MAX_HYSTERESIS_C}°C olabilir"));
+        }
+        let points = self.normalized().points;
+        if points.len() < 2 {
+            return Err("fan eğrisi farklı sıcaklıklarda en az 2 nokta içermeli".to_string());
+        }
+        if points.windows(2).any(|pair| pair[1].speed_pct < pair[0].speed_pct) {
+            return Err("fan hızı sıcaklık arttıkça azalamaz".to_string());
+        }
+        Ok(())
     }
 
     /// Balanced CPU fan curve for everyday use.
@@ -120,8 +160,13 @@ impl FanCurve {
         )
     }
 
-    /// Linearly interpolates fan duty cycle (%) for a raw temperature value without hysteresis.
+    /// Fan duty cycle (%) for a raw temperature value without hysteresis, never below the
+    /// thermal safety floor.
     pub fn interpolate(&self, temp_c: f32) -> u8 {
+        self.interpolate_points(temp_c).max(thermal_floor_pct(temp_c))
+    }
+
+    fn interpolate_points(&self, temp_c: f32) -> u8 {
         let normalized = self.normalized();
         if normalized.points.is_empty() {
             return 35;
@@ -280,5 +325,50 @@ mod tests {
     fn empty_curve_returns_safe_fallback() {
         let curve = FanCurve::new(vec![], 3);
         assert_eq!(curve.interpolate(65.0), 35);
+    }
+    #[test]
+    fn built_in_curves_are_valid_and_unchanged_by_the_floor() {
+        for curve in [
+            FanCurve::default_cpu(),
+            FanCurve::default_gpu(),
+            FanCurve::quiet_llm_cpu(),
+            FanCurve::quiet_llm_gpu(),
+        ] {
+            assert_eq!(curve.validate(), Ok(()));
+            for temp in 0..=110 {
+                let temp = temp as f32;
+                assert_eq!(curve.interpolate(temp), curve.interpolate_points(temp), "{temp}°C");
+            }
+        }
+    }
+
+    #[test]
+    fn no_curve_can_command_low_speed_when_hot() {
+        let editor_flat_zero = FanCurve::new(vec![FanPoint::new(30, 0), FanPoint::new(95, 0)], 3);
+        assert_eq!(editor_flat_zero.validate(), Ok(()), "the editor can produce this");
+        for curve in [
+            editor_flat_zero,
+            FanCurve::new(vec![], 3),
+            FanCurve::new(vec![FanPoint::new(50, 10)], 3),
+            FanCurve::new(vec![FanPoint::new(40, 100), FanPoint::new(90, 0)], 3),
+        ] {
+            assert!(curve.interpolate(85.0) >= 60);
+            assert!(curve.interpolate(95.0) >= 90);
+            assert!(curve.interpolate(f32::NAN) >= 90);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_curves() {
+        let ramp = |n: u8| (0..n).map(|i| FanPoint::new(i, i)).collect::<Vec<_>>();
+        assert!(FanCurve::new(vec![], 3).validate().is_err());
+        assert!(FanCurve::new(ramp(1), 3).validate().is_err());
+        let duplicates = vec![FanPoint::new(50, 10), FanPoint::new(50, 20)];
+        assert!(FanCurve { points: duplicates, hysteresis_c: 3 }.validate().is_err());
+        let falling = vec![FanPoint::new(40, 50), FanPoint::new(80, 40)];
+        assert!(FanCurve::new(falling, 3).validate().is_err());
+        assert!(FanCurve::new(ramp(33), 3).validate().is_err());
+        assert!(FanCurve::new(ramp(32), 200).validate().is_err());
+        assert!(FanCurve::new(ramp(32), 3).validate().is_ok());
     }
 }

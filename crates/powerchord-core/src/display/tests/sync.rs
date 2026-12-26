@@ -289,6 +289,31 @@ fn an_unverified_switch_is_settled_when_the_desktop_answers_again() {
 }
 
 #[test]
+fn without_permission_only_the_open_switch_is_settled() {
+    // One setter when it is confirmed, a second one when it is undone.
+    for (reaction, setters) in [(Reaction::Obey, 1), (Reaction::DisplaceOther, 2)] {
+        let mut rig = silent_rig(reaction, 1);
+        rig.request.may_switch = false;
+        rig.desktop.edit(|s| s.break_after = None);
+        let report = rig.run(60).unwrap();
+        assert_eq!(report.status, DisplaySyncStatus::ObservedOnly);
+        assert_eq!(rig.desktop.switches(), setters, "{reaction:?}");
+        let settled = rig.desktop.outputs();
+        assert_eq!(settled == docked(), setters == 2, "{reaction:?}");
+
+        // Everything that otherwise leads to a switch.
+        rig.request.target_hz = 120;
+        rig.run(60);
+        rig.set_panel_mode(0);
+        rig.run(60);
+        rig.resume();
+        rig.replug("connected");
+        rig.run(600);
+        assert_eq!(rig.desktop.switches(), setters, "{reaction:?}");
+    }
+}
+
+#[test]
 fn an_undo_is_not_sent_twice() {
     let mut rig = silent_rig(Reaction::PinOther, 2);
     rig.desktop.edit(|s| s.break_after = None);

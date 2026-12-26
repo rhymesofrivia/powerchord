@@ -1,4 +1,4 @@
-//! Injectable, time-bounded execution of the desktop's display tools.
+//! Injectable, time-bounded execution of external tools.
 
 use std::io::{ErrorKind, Read};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -12,7 +12,7 @@ const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 /// How long pipes may stay open after the tool exited, in case a helper inherited them.
 const HELPER_GRACE: Duration = Duration::from_millis(100);
 
-/// A display tool invocation. Never passed through a shell.
+/// A tool invocation. Never passed through a shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     pub program: &'static str,

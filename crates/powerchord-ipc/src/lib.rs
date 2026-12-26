@@ -1,15 +1,16 @@
 pub mod session;
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::MetadataExt;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use powerchord_core::process::effective_uid;
 use powerchord_core::{
-    AutomationConfig, ChordId, ChordProfile, DisplayReport, FanCurve, FanMode, KeyboardConfig, MockWorkload,
-    SystemSnapshot, ThemeId, UsbOffCharging,
+    is_rgb_hex, AutomationConfig, ChordId, ChordProfile, DisplayReport, FanCurve, FanMode,
+    KeyboardConfig, MockWorkload, SystemSnapshot, ThemeId, UsbOffCharging,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -25,6 +26,8 @@ pub enum IpcError {
     EmptyResponse,
     #[error("daemon returned error: {0}")]
     Remote(String),
+    #[error("güvenilmeyen servis: soketi root veya sizin hesabınız değil, uid {0} açmış")]
+    UntrustedServer(u32),
 }
 
 /// Requests sent from `powerchord-cli` or `powerchord-gui` to `powerchordd`.
@@ -72,6 +75,11 @@ pub enum IpcRequest {
     },
     ReleaseDgpuProcess {
         pid: u32,
+        /// [`DgpuProcess::start_time`](powerchord_core::DgpuProcess) of the process the user chose.
+        /// The daemon refuses if `pid` is another process by now, or if a real process is
+        /// named without it, as older clients do.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_time: Option<u64>,
     },
     /// One-shot repair of a GPU clock lock left by an older version. Added after 0.1.0; older
     /// daemons answer with an "invalid JSON request" error.
@@ -94,6 +102,32 @@ pub enum IpcRequest {
     },
 }
 
+impl IpcRequest {
+    /// Rejects values no backend should store or apply. Runs before any state changes.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::UpdateChordProfile { profile } => {
+                profile.cpu_fan_curve.validate()?;
+                profile.gpu_fan_curve.validate()?;
+                if profile.brightness_pct.is_some_and(|pct| pct > 100) {
+                    return Err("ekran parlaklığı %100'ü aşamaz".to_string());
+                }
+                Ok(())
+            }
+            Self::SetFanCurves {
+                cpu_curve,
+                gpu_curve,
+                ..
+            } => cpu_curve.validate().and_then(|()| gpu_curve.validate()),
+            Self::SetKeyboard { keyboard } => match keyboard.zones.iter().find(|z| !is_rgb_hex(z)) {
+                Some(_) => Err("klavye renkleri #rrggbb biçiminde olmalı".to_string()),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Responses returned by `powerchordd` as single-line NDJSON.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -102,16 +136,13 @@ pub enum IpcResponse {
     Error { message: String },
 }
 
+/// Far above any real snapshot. Bounds what a misbehaving server can make a client buffer.
+const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
+
 pub const SYSTEM_SOCKET_PATH: &str = "/run/powerchord/powerchord.sock";
 
-fn current_uid() -> u32 {
-    std::fs::metadata("/proc/self")
-        .map(|m| m.uid())
-        .unwrap_or(1000)
-}
-
 fn user_runtime_socket_path() -> PathBuf {
-    user_socket_path_in(std::env::var_os("XDG_RUNTIME_DIR"), current_uid())
+    user_socket_path_in(std::env::var_os("XDG_RUNTIME_DIR"), effective_uid())
 }
 
 fn user_socket_path_in(runtime_dir: Option<OsString>, uid: u32) -> PathBuf {
@@ -129,7 +160,7 @@ pub fn default_daemon_socket_path() -> PathBuf {
             return PathBuf::from(override_path);
         }
     }
-    if current_uid() == 0 {
+    if effective_uid() == 0 {
         return PathBuf::from(SYSTEM_SOCKET_PATH);
     }
     user_runtime_socket_path()
@@ -155,9 +186,39 @@ pub fn default_socket_path() -> PathBuf {
     resolve_client_socket_path()
 }
 
+/// UID of the process that opened the other end of the socket.
+fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` are valid for writes and describe a buffer of the right size.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &raw mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(cred.uid)
+}
+
+/// The fallback socket lives in world-writable `/tmp`, where anyone can create the file first.
+fn trust_server(server_uid: u32, own_uid: u32) -> Result<(), IpcError> {
+    if server_uid == 0 || server_uid == own_uid {
+        Ok(())
+    } else {
+        Err(IpcError::UntrustedServer(server_uid))
+    }
+}
+
 /// Sends a single NDJSON request over a Unix Domain Socket and waits for one response line.
 pub fn send_request(socket_path: &Path, request: &IpcRequest) -> Result<IpcResponse, IpcError> {
     let mut stream = UnixStream::connect(socket_path)?;
+    trust_server(peer_uid(&stream)?, effective_uid())?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
 
@@ -166,7 +227,7 @@ pub fn send_request(socket_path: &Path, request: &IpcRequest) -> Result<IpcRespo
     stream.write_all(payload.as_bytes())?;
     stream.flush()?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_RESPONSE_BYTES));
     let mut line = String::new();
     let bytes = reader.read_line(&mut line)?;
     if bytes == 0 {
@@ -245,6 +306,20 @@ mod tests {
     }
 
     #[test]
+    fn process_start_time_is_optional_on_the_wire() {
+        let old = r#"{"cmd":"release_dgpu_process","pid":7}"#;
+        let request: IpcRequest = serde_json::from_str(old).unwrap();
+        assert_eq!(request, IpcRequest::ReleaseDgpuProcess { pid: 7, start_time: None });
+        assert_eq!(serde_json::to_string(&request).unwrap(), old);
+        let new = r#"{"cmd":"release_dgpu_process","pid":7,"start_time":99}"#;
+        let request: IpcRequest = serde_json::from_str(new).unwrap();
+        assert_eq!(request, IpcRequest::ReleaseDgpuProcess { pid: 7, start_time: Some(99) });
+        let process = r#"{"pid":7,"name":"game","vram_mb":1,"note":""}"#;
+        let process: powerchord_core::DgpuProcess = serde_json::from_str(process).unwrap();
+        assert_eq!(process.start_time, None);
+    }
+
+    #[test]
     fn snapshots_from_older_daemons_and_profiles_from_older_clients_still_parse() {
         let mut backend = MockNitro16Backend::in_memory();
         let mut old = serde_json::to_value(backend.snapshot()).unwrap();
@@ -260,6 +335,40 @@ mod tests {
             panic!("wrong request");
         };
         backend.update_chord_profile(profile).unwrap();
+    }
+
+    #[test]
+    fn only_root_or_the_same_user_may_serve() {
+        assert!(trust_server(0, 1000).is_ok());
+        assert!(trust_server(1000, 1000).is_ok());
+        assert!(matches!(trust_server(1001, 1000), Err(IpcError::UntrustedServer(1001))));
+        assert!(trust_server(1000, 0).is_err());
+
+        let (left, _right) = UnixStream::pair().unwrap();
+        assert_eq!(peer_uid(&left).unwrap(), effective_uid());
+    }
+
+    #[test]
+    fn validation_accepts_defaults_and_rejects_unusable_values() {
+        for chord in ChordId::ALL {
+            let profile = ChordProfile::default_for(chord);
+            assert_eq!(IpcRequest::UpdateChordProfile { profile }.validate(), Ok(()));
+        }
+        let mut profile = ChordProfile::default_for(ChordId::Max);
+        profile.gpu_fan_curve.points.clear();
+        assert!(IpcRequest::UpdateChordProfile { profile }.validate().is_err());
+        assert!(IpcRequest::SetFanCurves {
+            chord: ChordId::Max,
+            cpu_curve: FanCurve::new(vec![], 3),
+            gpu_curve: FanCurve::default_gpu(),
+        }
+        .validate()
+        .is_err());
+
+        let mut keyboard = KeyboardConfig::default();
+        assert_eq!(IpcRequest::SetKeyboard { keyboard: keyboard.clone() }.validate(), Ok(()));
+        keyboard.zones[2] = "#38bdf8,0\n".to_string();
+        assert!(IpcRequest::SetKeyboard { keyboard }.validate().is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@ mod common;
 use common::{Tree, DGPU, K10TEMP};
 use powerchord_core::sensors::{
     select_cpu_temp, select_fan, select_gpu_temp, GpuPower, SampleScope, SensorTracker,
-    STALE_RETENTION,
+    NVML_FRESH_FOR, STALE_RETENTION,
 };
 use powerchord_core::{HardwareBackend, SampleStatus, SensorClass, SensorReading};
 use std::fs;
@@ -342,25 +342,33 @@ fn a_fanless_machine_without_hwmon_works() {
 fn the_discrete_gpu_temperature_comes_from_that_gpu() {
     let bdf = Some("0000:01:00.0");
     let tree = lenovo([1, 3, 4, 5, 7, 8]);
-    let integrated_only = select_gpu_temp(&all(&tree), GpuPower::Active, bdf, None);
+    let gpu_temp = |channels: &[_], power, nvml| {
+        select_gpu_temp(channels, power, bdf, nvml, NVML_FRESH_FOR)
+    };
+    let integrated_only = gpu_temp(&all(&tree), GpuPower::Active, None);
     assert_eq!(integrated_only.status, SampleStatus::Missing);
 
     tree.hwmon(9, "amdgpu", DGPU, &[("temp1_input", "71000"), ("temp2_input", "83000")]);
     let channels = all(&tree);
-    assert_eq!(select_gpu_temp(&channels, GpuPower::Active, bdf, None).value, Some(71.0));
+    assert_eq!(gpu_temp(&channels, GpuPower::Active, None).value, Some(71.0));
     let nvml_at = |temp: f32, secs| Some((temp, Duration::from_secs(secs)));
-    let nvml = select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(68.0, 0));
+    let nvml = gpu_temp(&channels, GpuPower::Active, nvml_at(68.0, 0));
     assert_eq!((nvml.value, nvml.source.as_deref()), (Some(68.0), Some("nvml")));
     assert_eq!(
-        select_gpu_temp(&channels, GpuPower::Suspended, bdf, nvml_at(68.0, 0)).status,
+        gpu_temp(&channels, GpuPower::Suspended, nvml_at(68.0, 0)).status,
         SampleStatus::Suspended
     );
     // NVML's error value is not a temperature.
-    assert_eq!(select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(0.0, 0)).value, Some(71.0));
+    assert_eq!(gpu_temp(&channels, GpuPower::Active, nvml_at(0.0, 0)).value, Some(71.0));
+    // Good enough to display is not good enough to control a fan.
+    let second_old = nvml_at(40.0, 1);
+    assert_eq!(gpu_temp(&[], GpuPower::Active, second_old).valid_value(), Some(40.0));
+    let control = select_gpu_temp(&[], GpuPower::Active, bdf, second_old, Duration::ZERO);
+    assert_eq!(control.status, SampleStatus::Stale);
     // An old driver reading must not hide a live sensor, and alone it is only stale.
-    let live = select_gpu_temp(&channels, GpuPower::Active, bdf, nvml_at(40.0, 30));
+    let live = gpu_temp(&channels, GpuPower::Active, nvml_at(40.0, 30));
     assert_eq!(live.valid_value(), Some(71.0));
-    let old = select_gpu_temp(&[], GpuPower::Active, bdf, nvml_at(40.0, 30));
+    let old = gpu_temp(&[], GpuPower::Active, nvml_at(40.0, 30));
     assert_eq!((old.status, old.age_ms), (SampleStatus::Stale, Some(30_000)));
     assert_eq!(old.valid_value(), None);
 }

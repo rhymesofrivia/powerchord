@@ -34,7 +34,20 @@ pub struct ChargeLimitInfo {
     /// Stop percentage, only when it is explicitly programmed.
     pub percent: Option<u8>,
     pub devices: Vec<String>,
-    /// `None` when unreadable or when batteries disagree.
+    /// Whether a limit of at most 80%, or the firmware mode, is on. `None` when unreadable or
+    /// when batteries disagree.
+    pub enabled: Option<bool>,
+    /// What each device in `devices` reports.
+    pub observations: Vec<ChargeLimitObservation>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChargeLimitObservation {
+    pub device: String,
+    /// Stop percentage of a threshold control.
+    pub percent: Option<u8>,
+    /// `None` when unreadable.
     pub enabled: Option<bool>,
 }
 
@@ -223,6 +236,10 @@ pub(crate) fn read_battery_summary(root: &Path) -> BatterySummary {
     }
 }
 
+fn percentage(value: &str) -> Option<u8> {
+    value.parse().ok().filter(|p| (1..=100).contains(p))
+}
+
 #[derive(Debug, Clone)]
 struct ChargeTarget {
     device: String,
@@ -238,6 +255,32 @@ pub(crate) struct ChargeLimit {
     kind: ChargeLimitKind,
     targets: Vec<ChargeTarget>,
     off: String,
+}
+
+impl ChargeLimitInfo {
+    /// Whether each device is in the state of the 80% switch, or `None` where it is unreadable. A
+    /// percentage has to be exact: 65% is neither the limit asked for nor no limit.
+    pub(crate) fn matches(&self, wanted: bool) -> impl Iterator<Item = Option<bool>> + '_ {
+        let explicit = self.kind == ChargeLimitKind::PercentThreshold;
+        self.observations.iter().map(move |o| {
+            if explicit {
+                Some(o.percent? == if wanted { 80 } else { 100 })
+            } else {
+                Some(o.enabled? == wanted)
+            }
+        })
+    }
+
+    /// Everything observed, for a person to read.
+    pub fn describe(&self) -> String {
+        let one = |o: &ChargeLimitObservation| match (o.percent, o.enabled) {
+            (Some(percent), _) => format!("{} %{percent}", o.device),
+            (None, Some(true)) => format!("{} açık", o.device),
+            (None, Some(false)) => format!("{} kapalı", o.device),
+            (None, None) => format!("{} okunamıyor", o.device),
+        };
+        self.observations.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
 }
 
 impl ChargeLimit {
@@ -323,9 +366,7 @@ impl ChargeLimit {
 
     fn is_on(&self, value: &str) -> Option<bool> {
         match self.kind {
-            ChargeLimitKind::PercentThreshold => {
-                value.parse::<u8>().ok().filter(|p| (1..=100).contains(p)).map(|p| p <= 80)
-            }
+            ChargeLimitKind::PercentThreshold => percentage(value).map(|p| p <= 80),
             ChargeLimitKind::LongLife => Some(value == "Long_Life"),
             _ => match value {
                 "1" => Some(true),
@@ -337,20 +378,30 @@ impl ChargeLimit {
     }
 
     pub fn info(&self) -> ChargeLimitInfo {
-        let values: Vec<Option<String>> =
-            self.targets.iter().map(|t| self.read(&t.path)).collect();
-        let states: Vec<Option<bool>> =
-            values.iter().map(|v| v.as_deref().and_then(|v| self.is_on(v))).collect();
-        let enabled = states[0].filter(|_| states.iter().all(|s| *s == states[0]));
-        let percent = (self.kind == ChargeLimitKind::PercentThreshold
-            && values.iter().all(|v| *v == values[0]))
-        .then(|| values[0].as_deref()?.parse().ok())
-        .flatten();
+        let explicit = self.kind == ChargeLimitKind::PercentThreshold;
+        let observations: Vec<ChargeLimitObservation> = self
+            .targets
+            .iter()
+            .map(|target| {
+                let value = self.read(&target.path);
+                ChargeLimitObservation {
+                    device: target.device.clone(),
+                    percent: value.as_deref().filter(|_| explicit).and_then(percentage),
+                    enabled: value.as_deref().and_then(|v| self.is_on(v)),
+                }
+            })
+            .collect();
+        let first = &observations[0];
+        let percent =
+            first.percent.filter(|_| observations.iter().all(|o| o.percent == first.percent));
+        let enabled =
+            first.enabled.filter(|_| observations.iter().all(|o| o.enabled == first.enabled));
         ChargeLimitInfo {
             kind: self.kind,
             percent,
             devices: self.targets.iter().map(|t| t.device.clone()).collect(),
             enabled,
+            observations,
         }
     }
 

@@ -205,6 +205,24 @@ fn parse_gpu_watts(raw: &str) -> Result<u16, String> {
 }
 
 /// Requested GPU power target, what became of it, and the range the device allows right now.
+/// What the hardware reports for a control, with the profile's request if that is something else.
+fn in_force(snap: &SystemSnapshot, id: &str, requested: &str) -> String {
+    let name = |value: &str| match value {
+        "on" => "açık".to_string(),
+        "off" => "kapalı".to_string(),
+        other => other.to_string(),
+    };
+    match snap.controls.control(id).and_then(|state| state.observed.as_ref()) {
+        Some(ControlValue::Text(observed)) if observed == requested => name(observed),
+        Some(ControlValue::Text(observed)) => {
+            format!("{} (istenen {})", name(observed), name(requested))
+        }
+        // The simulator applies its profile as is.
+        _ if snap.is_mock => name(requested),
+        _ => format!("bilinmiyor (istenen {})", name(requested)),
+    }
+}
+
 fn gpu_power_label(snap: &SystemSnapshot) -> String {
     let watts = |value: &Option<ControlValue>| match value {
         Some(ControlValue::Number(mw)) => format!("{} W", *mw as f64 / 1000.0),
@@ -249,7 +267,10 @@ fn charge_limit_label(snap: &SystemSnapshot) -> Option<String> {
     let limit = snap.controls.battery.charge_limit.as_ref()?;
     let kind = match (limit.kind, limit.percent) {
         (ChargeLimitKind::PercentThreshold, Some(pct)) => format!("%{pct} eşiği"),
-        (ChargeLimitKind::PercentThreshold, None) => "yüzde eşiği".to_string(),
+        (ChargeLimitKind::PercentThreshold, None) if limit.observations.is_empty() => {
+            "yüzde eşiği".to_string()
+        }
+        (ChargeLimitKind::PercentThreshold, None) => format!("yüzde eşiği: {}", limit.describe()),
         (ChargeLimitKind::LongLife, _) => "uzun ömür modu (seviyeyi firmware belirler)".into(),
         (ChargeLimitKind::Conservation, _) => "koruma modu (seviyeyi firmware belirler)".into(),
         _ => "üretici koruma modu".to_string(),
@@ -299,14 +320,14 @@ fn print_snapshot(snap: &SystemSnapshot) {
         "  Backend       : {}{}{}",
         snap.backend_name,
         if snap.is_mock { " [sim]" } else { "" },
-        if snap.read_only { " [salt-okunur]" } else { "" }
+        if snap.read_only { " [sizin için salt-okunur]" } else { "" }
     );
     println!(
         "  CPU           : {}  |  Yük {:.0}%  |  EPP {}  |  Boost {}",
         diagnostics::cpu_temp_summary(t),
         t.cpu_usage_pct,
-        profile.cpu_epp,
-        if profile.cpu_boost { "açık" } else { "kapalı" }
+        in_force(snap, control_id::CPU_EPP, &profile.cpu_epp.to_string()),
+        in_force(snap, control_id::CPU_BOOST, if profile.cpu_boost { "on" } else { "off" })
     );
     if t.dgpu_power_state == DgpuPowerState::D3Cold {
         println!(
@@ -477,6 +498,24 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use powerchord_core::{ControlState, HardwareBackend, MockNitro16Backend};
+
+    #[test]
+    fn status_does_not_present_a_request_as_active() {
+        let mut snap = MockNitro16Backend::in_memory().snapshot();
+        assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), "power");
+        snap.is_mock = false;
+        let mut epp = ControlState::new(control_id::CPU_EPP, "cpu", "", "test");
+        assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), "bilinmiyor (istenen power)");
+        for (observed, expected) in [
+            ("power", "power"),
+            ("balance_performance", "balance_performance (istenen power)"),
+        ] {
+            epp.observed = Some(ControlValue::Text(observed.to_string()));
+            snap.controls.controls = vec![epp.clone()];
+            assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), expected);
+        }
+    }
 
     #[test]
     fn tgp_help_and_parsing_name_no_fixed_device_range() {

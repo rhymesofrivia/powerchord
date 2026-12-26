@@ -245,6 +245,8 @@ pub(crate) mod fault {
         Errno(i32),
         /// Accept the write but keep the old value.
         Ignore,
+        /// Accept the write and do something else as well, like a driver with side effects.
+        Also(std::rc::Rc<dyn Fn()>),
     }
 
     thread_local! {
@@ -278,9 +280,13 @@ pub(crate) mod fault {
     pub(super) fn intercept(path: &Path, value: &str) -> Option<io::Result<()>> {
         LOG.with_borrow_mut(|log| log.push((path.to_path_buf(), value.to_string())));
         FAULTS.with_borrow(|f| {
-            f.get(path).map(|fault| match fault {
-                Fault::Errno(code) => Err(io::Error::from_raw_os_error(*code)),
-                Fault::Ignore => Ok(()),
+            f.get(path).and_then(|fault| match fault {
+                Fault::Errno(code) => Some(Err(io::Error::from_raw_os_error(*code))),
+                Fault::Ignore => Some(Ok(())),
+                Fault::Also(effect) => {
+                    effect();
+                    None
+                }
             })
         })
     }

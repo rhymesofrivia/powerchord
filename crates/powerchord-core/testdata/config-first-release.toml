@@ -1,0 +1,255 @@
+active_chord = "max"
+battery_charge_limit_80 = true
+usb_off_charging = "limit20"
+lcd_overdrive = true
+boot_sound = false
+allow_pcie_remove = false
+theme = "slate-dark"
+
+[automation]
+auto_low_on_battery = true
+auto_max_on_gaming = true
+auto_max_llm_on_llm = true
+
+[keyboard]
+zones = [
+    "#38bdf8",
+    "#38bdf8",
+    "#60a5fa",
+    "#38bdf8",
+]
+brightness = 65
+effect = "static"
+timeout_30s = true
+
+[profiles.low]
+id = "low"
+cpu_epp = "power"
+cpu_boost = false
+platform_profile = "low-power"
+dgpu_policy = "sleep"
+dgpu_tgp_limit_w = 45
+display_refresh_hz = 60
+deep_power_save = true
+lcd_overdrive = false
+fan_mode = "auto"
+
+[profiles.low.cpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.low.cpu_fan_curve.points]]
+temp_c = 35
+speed_pct = 20
+
+[[profiles.low.cpu_fan_curve.points]]
+temp_c = 50
+speed_pct = 35
+
+[[profiles.low.cpu_fan_curve.points]]
+temp_c = 65
+speed_pct = 58
+
+[[profiles.low.cpu_fan_curve.points]]
+temp_c = 75
+speed_pct = 78
+
+[[profiles.low.cpu_fan_curve.points]]
+temp_c = 85
+speed_pct = 100
+
+[profiles.low.gpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.low.gpu_fan_curve.points]]
+temp_c = 40
+speed_pct = 20
+
+[[profiles.low.gpu_fan_curve.points]]
+temp_c = 55
+speed_pct = 38
+
+[[profiles.low.gpu_fan_curve.points]]
+temp_c = 68
+speed_pct = 60
+
+[[profiles.low.gpu_fan_curve.points]]
+temp_c = 78
+speed_pct = 82
+
+[[profiles.low.gpu_fan_curve.points]]
+temp_c = 86
+speed_pct = 100
+
+[profiles.medium]
+id = "medium"
+cpu_epp = "balance_power"
+cpu_boost = true
+platform_profile = "balanced"
+dgpu_policy = "on-demand"
+dgpu_tgp_limit_w = 70
+display_refresh_hz = 165
+deep_power_save = false
+lcd_overdrive = false
+fan_mode = "auto"
+
+[profiles.medium.cpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.medium.cpu_fan_curve.points]]
+temp_c = 35
+speed_pct = 20
+
+[[profiles.medium.cpu_fan_curve.points]]
+temp_c = 50
+speed_pct = 35
+
+[[profiles.medium.cpu_fan_curve.points]]
+temp_c = 65
+speed_pct = 58
+
+[[profiles.medium.cpu_fan_curve.points]]
+temp_c = 75
+speed_pct = 78
+
+[[profiles.medium.cpu_fan_curve.points]]
+temp_c = 85
+speed_pct = 100
+
+[profiles.medium.gpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.medium.gpu_fan_curve.points]]
+temp_c = 40
+speed_pct = 20
+
+[[profiles.medium.gpu_fan_curve.points]]
+temp_c = 55
+speed_pct = 38
+
+[[profiles.medium.gpu_fan_curve.points]]
+temp_c = 68
+speed_pct = 60
+
+[[profiles.medium.gpu_fan_curve.points]]
+temp_c = 78
+speed_pct = 82
+
+[[profiles.medium.gpu_fan_curve.points]]
+temp_c = 86
+speed_pct = 100
+
+[profiles.max]
+id = "max"
+cpu_epp = "performance"
+cpu_boost = true
+platform_profile = "performance"
+dgpu_policy = "active"
+dgpu_tgp_limit_w = 140
+display_refresh_hz = 165
+deep_power_save = false
+lcd_overdrive = true
+fan_mode = "custom"
+
+[profiles.max.cpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.max.cpu_fan_curve.points]]
+temp_c = 35
+speed_pct = 20
+
+[[profiles.max.cpu_fan_curve.points]]
+temp_c = 50
+speed_pct = 35
+
+[[profiles.max.cpu_fan_curve.points]]
+temp_c = 65
+speed_pct = 58
+
+[[profiles.max.cpu_fan_curve.points]]
+temp_c = 75
+speed_pct = 78
+
+[[profiles.max.cpu_fan_curve.points]]
+temp_c = 85
+speed_pct = 100
+
+[profiles.max.gpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.max.gpu_fan_curve.points]]
+temp_c = 40
+speed_pct = 20
+
+[[profiles.max.gpu_fan_curve.points]]
+temp_c = 55
+speed_pct = 38
+
+[[profiles.max.gpu_fan_curve.points]]
+temp_c = 68
+speed_pct = 60
+
+[[profiles.max.gpu_fan_curve.points]]
+temp_c = 78
+speed_pct = 82
+
+[[profiles.max.gpu_fan_curve.points]]
+temp_c = 86
+speed_pct = 100
+
+[profiles.max-llm]
+id = "max-llm"
+cpu_epp = "balance_power"
+cpu_boost = false
+platform_profile = "balanced"
+dgpu_policy = "active"
+dgpu_tgp_limit_w = 90
+display_refresh_hz = 165
+deep_power_save = false
+lcd_overdrive = false
+fan_mode = "custom"
+
+[profiles.max-llm.cpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.max-llm.cpu_fan_curve.points]]
+temp_c = 40
+speed_pct = 22
+
+[[profiles.max-llm.cpu_fan_curve.points]]
+temp_c = 55
+speed_pct = 32
+
+[[profiles.max-llm.cpu_fan_curve.points]]
+temp_c = 68
+speed_pct = 48
+
+[[profiles.max-llm.cpu_fan_curve.points]]
+temp_c = 78
+speed_pct = 68
+
+[[profiles.max-llm.cpu_fan_curve.points]]
+temp_c = 86
+speed_pct = 92
+
+[profiles.max-llm.gpu_fan_curve]
+hysteresis_c = 3
+
+[[profiles.max-llm.gpu_fan_curve.points]]
+temp_c = 40
+speed_pct = 25
+
+[[profiles.max-llm.gpu_fan_curve.points]]
+temp_c = 55
+speed_pct = 40
+
+[[profiles.max-llm.gpu_fan_curve.points]]
+temp_c = 66
+speed_pct = 56
+
+[[profiles.max-llm.gpu_fan_curve.points]]
+temp_c = 75
+speed_pct = 72
+
+[[profiles.max-llm.gpu_fan_curve.points]]
+temp_c = 84
+speed_pct = 95

@@ -96,6 +96,8 @@ export interface DgpuProcess {
   vram_mb: number;
   note: string;
   releasable: boolean;
+  /** Identifies the process together with `pid`. Missing for simulated ones. */
+  start_time?: number;
 }
 
 export interface SimScenarioState {

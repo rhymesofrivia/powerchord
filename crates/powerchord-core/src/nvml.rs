@@ -31,7 +31,8 @@ type NvmlDevice = *mut c_void;
 type FnInit = unsafe extern "C" fn() -> c_uint;
 type FnShutdown = unsafe extern "C" fn() -> c_uint;
 type FnDeviceGetHandleByPciBusId = unsafe extern "C" fn(*const c_char, *mut NvmlDevice) -> c_uint;
-type FnDeviceGetName = unsafe extern "C" fn(NvmlDevice, *mut c_char, c_uint) -> c_uint;
+/// Name and UUID.
+type FnDeviceGetText = unsafe extern "C" fn(NvmlDevice, *mut c_char, c_uint) -> c_uint;
 type FnDeviceGetTemperature = unsafe extern "C" fn(NvmlDevice, c_uint, *mut c_uint) -> c_uint;
 type FnDeviceGetPowerUsage = unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> c_uint;
 type FnDeviceGetUtilizationRates =
@@ -61,6 +62,8 @@ pub struct NvmlTelemetry {
 /// a suspended GPU. All power values are milliwatts, exactly as the driver reports them.
 pub trait NvmlApi: Send {
     fn query_telemetry(&self, pci_bdf: &str) -> Option<NvmlTelemetry>;
+    /// Identifies this one board, unlike its PCI ids.
+    fn uuid(&self, pci_bdf: &str) -> Option<String>;
     fn power_limits(&self, pci_bdf: &str) -> Result<PowerLimits, PowerLimitError>;
     fn set_power_limit_mw(&self, pci_bdf: &str, milliwatts: u32) -> Result<(), PowerLimitError>;
     /// Drops a clock lock left behind by an older PowerChord version. There is deliberately no
@@ -167,6 +170,17 @@ impl NvmlClient {
             .ok_or_else(|| PowerLimitError::Other(format!("NVML aygıtı açılamadı: {pci_bdf}")))
     }
 
+    fn read_text(&self, dev: NvmlDevice, symbol: &[u8]) -> Option<String> {
+        let get = unsafe { self.lib.get::<FnDeviceGetText>(symbol) }.ok()?;
+        // As long as the longest one NVML documents.
+        let mut buf = [0 as c_char; 96];
+        if unsafe { get(dev, buf.as_mut_ptr(), buf.len() as c_uint) } != NVML_SUCCESS {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().ok()?;
+        Some(text.trim().to_string())
+    }
+
     fn read_milliwatts(&self, dev: NvmlDevice, symbol: &[u8]) -> Option<u32> {
         let get = unsafe { self.lib.get::<FnDeviceGetMilliwatts>(symbol) }.ok()?;
         let mut mw: c_uint = 0;
@@ -178,18 +192,10 @@ impl NvmlApi for NvmlClient {
     /// Queries GPU temperature, wattage, utilization, and active PIDs.
     fn query_telemetry(&self, pci_bdf: &str) -> Option<NvmlTelemetry> {
         let dev = self.device_handle(pci_bdf)?;
-        let mut out = NvmlTelemetry::default();
-
-        if let Ok(get_name) =
-            unsafe { self.lib.get::<FnDeviceGetName>(b"nvmlDeviceGetName\0") }
-        {
-            let mut buf = [0 as c_char; 96];
-            if unsafe { get_name(dev, buf.as_mut_ptr(), buf.len() as c_uint) } == NVML_SUCCESS {
-                if let Ok(name) = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str() {
-                    out.name = Some(name.trim().to_string());
-                }
-            }
-        }
+        let mut out = NvmlTelemetry {
+            name: self.read_text(dev, b"nvmlDeviceGetName\0"),
+            ..NvmlTelemetry::default()
+        };
 
         if let Ok(get_temp) =
             unsafe { self.lib.get::<FnDeviceGetTemperature>(b"nvmlDeviceGetTemperature\0") }
@@ -232,6 +238,11 @@ impl NvmlApi for NvmlClient {
         out.processes = procs;
 
         Some(out)
+    }
+
+    fn uuid(&self, pci_bdf: &str) -> Option<String> {
+        self.read_text(self.device_handle(pci_bdf)?, b"nvmlDeviceGetUUID\0")
+            .filter(|uuid| !uuid.is_empty())
     }
 
     fn power_limits(&self, pci_bdf: &str) -> Result<PowerLimits, PowerLimitError> {

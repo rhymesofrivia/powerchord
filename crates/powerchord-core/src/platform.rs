@@ -13,7 +13,8 @@ use crate::control::{
 };
 
 const READ_ONLY: &str = "salt-okunur mod: yazılmadı";
-const UNKNOWN_ORIGINAL: &str = "şu anki değer okunamıyor; geri alınamayacağı için değiştirilmedi";
+pub(crate) const UNKNOWN_ORIGINAL: &str =
+    "şu anki değer okunamıyor; geri alınamayacağı için değiştirilmedi";
 
 /// Acceptable choices, best first. Substitution goes towards less power; a request is never
 /// answered with a mode above it, except that a machine offering nothing quieter gets `balanced`.
@@ -114,22 +115,6 @@ pub(crate) fn apply_platform_profile(
     state.finish(ControlStatus::Failed, Some(refusals.join("; ")))
 }
 
-/// Runs an external tool and returns its stdout, or a failure description.
-pub(crate) type CommandRunner = fn(&str, &[&str]) -> Result<String, String>;
-
-pub(crate) fn run_command(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|err| format!("{program}: {err}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!("{program}: {}", stderr.lines().next().unwrap_or("başarısız")))
-    }
-}
-
 /// Deep power saving. A setting's original is remembered only once switching this on has really
 /// changed it, and only those are put back; everything else is left alone.
 #[derive(Debug, Default)]
@@ -143,7 +128,6 @@ impl DeepPowerSave {
         root: &Path,
         enabled: bool,
         read_only: bool,
-        runner: Option<CommandRunner>,
     ) -> Vec<ControlState> {
         let mut states = Vec::new();
 
@@ -172,11 +156,6 @@ impl DeepPowerSave {
             states.push(self.toggle(state, &audio, enabled, read_only, Some("1"), read));
         }
 
-        if let Some(run) = runner.filter(|_| !read_only) {
-            for iface in wireless_interfaces(root) {
-                states.extend(self.toggle_wifi(run, &iface, enabled));
-            }
-        }
         states
     }
 
@@ -228,74 +207,27 @@ impl DeepPowerSave {
         }
         let result = write_verified(path, &value, &read);
         let now = read(path);
-        self.remember(key, enabled, current, now.as_ref(), &result);
+        remember(&mut self.originals, key, enabled, current, now.as_ref(), &result);
         state.observed = now.map(Into::into);
         finish_write(state, result)
     }
+}
 
-    /// Keeps the original for as long as our change is in force.
-    fn remember(
-        &mut self,
-        key: String,
-        enabled: bool,
-        before: Option<String>,
-        now: Option<&String>,
-        result: &WriteResult,
-    ) {
-        if enabled {
-            if let Some(before) = before.filter(|b| Some(b) != now) {
-                self.originals.entry(key).or_insert(before);
-            }
-        } else if *result == WriteResult::Confirmed {
-            self.originals.remove(&key);
+/// Keeps the original of a setting for as long as our change is in force.
+pub(crate) fn remember(
+    originals: &mut BTreeMap<String, String>,
+    key: String,
+    enabled: bool,
+    before: Option<String>,
+    now: Option<&String>,
+    result: &WriteResult,
+) {
+    if enabled {
+        if let Some(before) = before.filter(|b| Some(b) != now) {
+            originals.entry(key).or_insert(before);
         }
-    }
-
-    fn toggle_wifi(
-        &mut self,
-        run: CommandRunner,
-        iface: &str,
-        enabled: bool,
-    ) -> Option<ControlState> {
-        let key = format!("{}:{iface}", control_id::WIFI_POWER_SAVE);
-        let read = || -> Result<String, String> {
-            let out = run("iw", &["dev", iface, "get", "power_save"])?;
-            Ok(out.rsplit(':').next().unwrap_or_default().trim().to_string())
-        };
-        let mut state =
-            ControlState::new(control_id::WIFI_POWER_SAVE, iface, "switch", "iw:power_save");
-        let current = read();
-        let value = if enabled {
-            "on".to_string()
-        } else {
-            self.originals.get(&key)?.clone()
-        };
-        state.requested = Some(value.as_str().into());
-        state.selected = state.requested.clone();
-        let current = match current {
-            Ok(c) => c,
-            Err(err) => return Some(state.finish(ControlStatus::Unsupported, Some(err))),
-        };
-        if !["on", "off"].contains(&current.as_str()) {
-            return Some(
-                state.finish(ControlStatus::Unsupported, Some(UNKNOWN_ORIGINAL.to_string())),
-            );
-        }
-        let mut now = Some(current.clone());
-        let result = if current == value {
-            WriteResult::Confirmed
-        } else {
-            let written = run("iw", &["dev", iface, "set", "power_save", &value]);
-            now = read().ok();
-            match written {
-                Err(err) => WriteResult::Failed(err),
-                Ok(_) if now.as_ref() == Some(&value) => WriteResult::Confirmed,
-                Ok(_) => now.clone().map_or(WriteResult::Unverified, WriteResult::Mismatch),
-            }
-        };
-        self.remember(key, enabled, Some(current), now.as_ref(), &result);
-        state.observed = now.map(Into::into);
-        Some(finish_write(state, result))
+    } else if *result == WriteResult::Confirmed {
+        originals.remove(&key);
     }
 }
 
@@ -318,7 +250,7 @@ pub(crate) fn finish_write(mut state: ControlState, result: WriteResult) -> Cont
     }
 }
 
-fn wireless_interfaces(root: &Path) -> Vec<String> {
+pub(crate) fn wireless_interfaces(root: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(root.join("class/net"))
         .map(|entries| {
             entries
@@ -444,15 +376,6 @@ mod tests {
         assert_eq!(state.observed, Some("balanced".into()));
     }
 
-    fn fake_iw(_: &str, args: &[&str]) -> Result<String, String> {
-        thread_local!(static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-        if args[2] == "set" {
-            ON.set(args[4] == "on");
-            return Ok(String::new());
-        }
-        Ok(format!("Power save: {}\n", if ON.get() { "on" } else { "off" }))
-    }
-
     #[test]
     fn deep_power_save_restores_only_what_it_changed() {
         let t = TempTree::new("deep");
@@ -460,24 +383,20 @@ mod tests {
         let audio = t.sys.join("module/snd_hda_intel/parameters/power_save");
         write_file(&aspm, "default [performance] powersave powersupersave");
         write_file(&audio, "10");
-        fs::create_dir_all(t.sys.join("class/net/wlan0/wireless")).unwrap();
 
         let mut deep = DeepPowerSave::default();
-        let states = deep.apply(&t.sys, false, false, Some(fake_iw));
+        let states = deep.apply(&t.sys, false, false);
         assert_eq!(fault::write_count(), 0, "never enabled, nothing to restore");
         assert!(states.iter().all(|s| s.status == ControlStatus::FirmwareDefault));
 
-        let states = deep.apply(&t.sys, true, false, Some(fake_iw));
+        deep.apply(&t.sys, true, false);
         // A plain file cannot emulate the kernel's bracket notation, so ASPM reads as mismatch.
         assert_eq!(fault::writes("policy"), ["powersupersave"]);
         assert_eq!(read_trimmed(&audio).as_deref(), Some("1"));
-        let wifi = states.iter().find(|s| s.id == control_id::WIFI_POWER_SAVE).unwrap();
-        assert_eq!(wifi.status, ControlStatus::Applied);
 
-        deep.apply(&t.sys, false, false, Some(fake_iw));
+        deep.apply(&t.sys, false, false);
         assert_eq!(fault::writes("policy"), ["powersupersave", "performance"]);
         assert_eq!(read_trimmed(&audio).as_deref(), Some("10"));
-        assert_eq!(fake_iw("iw", &["dev", "wlan0", "get"]).unwrap(), "Power save: off\n");
     }
 
     #[test]
@@ -505,15 +424,15 @@ mod tests {
         write_file(&audio, "10");
         fault::inject(&audio, Fault::Errno(libc::EIO));
         let mut deep = DeepPowerSave::default();
-        deep.apply(&t.sys, true, false, None);
+        deep.apply(&t.sys, true, false);
         let attempts = fault::write_count();
-        deep.apply(&t.sys, false, false, None);
+        deep.apply(&t.sys, false, false);
         assert_eq!(fault::write_count(), attempts, "neither setting was changed by us");
 
         // Without a known original there would be no way back.
         write_file(&aspm, "default performance powersave powersupersave");
         write_file(&audio, "");
-        deep.apply(&t.sys, true, false, None);
+        deep.apply(&t.sys, true, false);
         assert_eq!(fault::write_count(), attempts);
     }
 

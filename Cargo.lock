@@ -2415,6 +2415,7 @@ dependencies = [
 name = "powerchord-ipc"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "powerchord-core",
  "serde",
  "serde_json",
@@ -2426,6 +2427,7 @@ name = "powerchordd"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "libc",
  "powerchord-core",
  "powerchord-ipc",
  "serde_json",

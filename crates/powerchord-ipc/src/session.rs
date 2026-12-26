@@ -196,7 +196,11 @@ mod tests {
     fn applies_the_profile_rate_and_reports_the_observed_one() {
         let daemon = Arc::new(Mutex::new(Daemon::new(true)));
         let (mut client, panel, dir) = client("session-new", &daemon);
+        // The control follows from the report, so reporting must not wait for the control.
+        let offered = || daemon.lock().unwrap().snapshot().capabilities.has_display_hz_control;
+        assert!(!offered());
         client.step().unwrap();
+        assert!(offered());
         assert_eq!(*panel.lock().unwrap(), 60_000);
         let telemetry = daemon.lock().unwrap().snapshot().telemetry;
         let display = telemetry.display.unwrap();

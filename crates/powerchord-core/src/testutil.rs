@@ -1,7 +1,7 @@
 //! Shared helpers for fake sysfs/procfs trees. Compiled for tests only.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -24,6 +24,8 @@ impl TempTree {
         let (sys, proc) = (base.join("sys"), base.join("proc"));
         fs::create_dir_all(&sys).unwrap();
         fs::create_dir_all(&proc).unwrap();
+        // It also stands in for the runtime directory, whatever the umask is.
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o755)).unwrap();
         Self { base, sys, proc }
     }
 }

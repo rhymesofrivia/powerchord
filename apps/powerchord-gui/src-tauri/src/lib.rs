@@ -122,7 +122,9 @@ impl AppState {
             IpcRequest::SetLcdOverdrive { enabled } => backend.set_lcd_overdrive(enabled),
             IpcRequest::SetBootSound { enabled } => backend.set_boot_sound(enabled),
             IpcRequest::SetTheme { theme } => backend.set_theme(theme),
-            IpcRequest::ReleaseDgpuProcess { pid } => backend.release_dgpu_process(pid),
+            IpcRequest::ReleaseDgpuProcess { pid, start_time } => backend
+                .confirm_dgpu_process(pid, start_time)
+                .and_then(|()| backend.release_dgpu_process(pid)),
             IpcRequest::ResetGpuClocks => backend.reset_gpu_clocks(),
             IpcRequest::SetSimHdmi { connected } => backend.set_sim_hdmi(connected),
             IpcRequest::SetSimDiscordHog { enabled } => backend.set_sim_discord_hog(enabled),
@@ -260,8 +262,12 @@ fn set_theme(state: State<'_, AppState>, theme: ThemeId) -> Result<GuiStateRespo
 }
 
 #[tauri::command]
-fn release_dgpu_process(state: State<'_, AppState>, pid: u32) -> Result<GuiStateResponse, String> {
-    state.dispatch(IpcRequest::ReleaseDgpuProcess { pid })
+fn release_dgpu_process(
+    state: State<'_, AppState>,
+    pid: u32,
+    start_time: Option<u64>,
+) -> Result<GuiStateResponse, String> {
+    state.dispatch(IpcRequest::ReleaseDgpuProcess { pid, start_time })
 }
 
 #[tauri::command]

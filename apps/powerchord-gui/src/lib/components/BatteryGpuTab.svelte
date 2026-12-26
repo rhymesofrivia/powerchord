@@ -86,7 +86,7 @@
                       class="action"
                       disabled={locked}
                       onclick={() =>
-                        write(() => api.releaseDgpuProcess(proc.pid))}
+                        write(() => api.releaseDgpuProcess(proc.pid, proc.start_time))}
                     >
                       Serbest bırak
                     </button>{:else}Korunuyor{/if}

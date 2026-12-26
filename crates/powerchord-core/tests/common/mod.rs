@@ -1,7 +1,9 @@
 //! Temporary sysfs trees shaped like the real one, and a manual clock.
 #![allow(dead_code)]
 
-use powerchord_core::{Clock, LinuxStandardBackend};
+use powerchord_core::{
+    ChordId, Clock, CoreError, FanMode, HardwareBackend, LinuxStandardBackend, UsbOffCharging,
+};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -168,4 +170,44 @@ impl Clock for TestClock {
     fn boottime(&self) -> Duration {
         Duration::from_secs(self.boottime.load(Ordering::Relaxed))
     }
+}
+
+/// Every request of the backend trait must fail and leave state and file `config` as they are.
+pub fn refuses_every_change(backend: &mut dyn HardwareBackend, config: &Path) {
+    let before = (serde_json::to_value(backend.snapshot()).unwrap(), fs::read(config).unwrap());
+    let is_mock = backend.snapshot().is_mock;
+    let current = backend.snapshot().config;
+    let mut profile = current.active_profile().clone();
+    profile.lcd_overdrive = !profile.lcd_overdrive;
+    let (cpu, gpu) = (profile.cpu_fan_curve.clone(), profile.gpu_fan_curve.clone());
+    let report = r#"{"backend":"unknown","requested_hz":60,"status":"applied"}"#;
+    let report = serde_json::from_str(report).unwrap();
+    let results = [
+        ("set_chord", backend.set_chord(ChordId::MaxLlm)),
+        ("set_chord_hold", backend.set_chord_hold(Some(ChordId::Low))),
+        ("end of a hold", backend.set_chord_hold(None)),
+        ("set_fan_mode", backend.set_fan_mode(FanMode::Max)),
+        ("set_dgpu_tgp_limit", backend.set_dgpu_tgp_limit(60)),
+        ("update_chord_profile", backend.update_chord_profile(profile)),
+        ("set_fan_curves", backend.set_fan_curves(ChordId::Low, cpu, gpu)),
+        ("charge limit", backend.set_battery_charge_limit_80(!current.battery_charge_limit_80)),
+        ("set_automation", backend.set_automation(current.automation.clone())),
+        ("set_keyboard", backend.set_keyboard(current.keyboard.clone())),
+        ("set_usb_off_charging", backend.set_usb_off_charging(UsbOffCharging::Limit30)),
+        ("set_lcd_overdrive", backend.set_lcd_overdrive(!current.lcd_overdrive)),
+        ("set_boot_sound", backend.set_boot_sound(!current.boot_sound)),
+        ("set_theme", backend.set_theme(current.theme)),
+        ("reset_gpu_clocks", backend.reset_gpu_clocks()),
+        ("release_dgpu_process", backend.release_dgpu_process(1939)),
+        ("release_dgpu_process_for", backend.release_dgpu_process_for(1939, 1000)),
+        ("report_display", backend.report_display(report)),
+    ];
+    for (name, result) in results {
+        let refused = matches!(result, Err(CoreError::ShuttingDown));
+        let never_supported = is_mock && name == "reset_gpu_clocks" && result.is_err();
+        assert!(refused || never_supported, "{name}: {result:?}");
+    }
+    backend.tick();
+    let after = (serde_json::to_value(backend.snapshot()).unwrap(), fs::read(config).unwrap());
+    assert_eq!(before, after);
 }

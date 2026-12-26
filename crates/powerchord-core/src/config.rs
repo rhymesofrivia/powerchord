@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend::CoreError;
 use crate::chord::{ChordId, ChordProfile};
+use crate::config_store::ConfigRuntime;
 use crate::display::DisplayConfig;
+use crate::process::effective_uid;
 
 /// Subtle keyboard backlight animation presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +97,8 @@ pub struct PowerChordConfig {
     pub automation: AutomationConfig,
     pub keyboard: KeyboardConfig,
     pub profiles: BTreeMap<ChordId, ChordProfile>,
+    #[serde(skip)]
+    pub(crate) runtime: ConfigRuntime,
 }
 
 impl Default for PowerChordConfig {
@@ -118,6 +119,7 @@ impl Default for PowerChordConfig {
             automation: AutomationConfig::default(),
             keyboard: KeyboardConfig::default(),
             profiles,
+            runtime: ConfigRuntime::default(),
         }
     }
 }
@@ -127,8 +129,7 @@ impl PowerChordConfig {
     /// `/etc/powerchord/config.toml` when running as root (`uid == 0`),
     /// otherwise `$XDG_CONFIG_HOME/powerchord/config.toml` (`~/.config/powerchord/config.toml`).
     pub fn default_config_path() -> PathBuf {
-        let uid = fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(1000);
-        if uid == 0 {
+        if effective_uid() == 0 {
             return PathBuf::from("/etc/powerchord/config.toml");
         }
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
@@ -141,42 +142,6 @@ impl PowerChordConfig {
                 .join("config.toml");
         }
         PathBuf::from(".config/powerchord/config.toml")
-    }
-
-    /// Loads config from disk if present, otherwise returns defaults.
-    pub fn load_from_path(path: &Path) -> Result<Self, CoreError> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let raw = fs::read_to_string(path)?;
-        let mut cfg: Self = toml::from_str(&raw)?;
-        for id in ChordId::ALL {
-            cfg.profiles
-                .entry(id)
-                .or_insert_with(|| ChordProfile::default_for(id));
-        }
-        Ok(cfg)
-    }
-
-    /// Atomically writes TOML config by flushing to a sibling temp file and renaming.
-    pub fn save_to_path(&self, path: &Path) -> Result<(), CoreError> {
-        let parent = match path.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        fs::create_dir_all(parent)?;
-        let serialized = toml::to_string_pretty(self)?;
-        let file_name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("config.toml");
-        let tmp_path = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
-        fs::write(&tmp_path, serialized)?;
-        if let Err(err) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err.into());
-        }
-        Ok(())
     }
 
     pub fn profile(&self, id: ChordId) -> &ChordProfile {
@@ -204,6 +169,7 @@ impl PowerChordConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]

@@ -8,6 +8,7 @@ license.workspace = true
 powerchord-core.workspace = true
 powerchord-ipc.workspace = true
 clap.workspace = true
+libc.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -37,11 +37,8 @@ pub trait VendorExtension: Send {
     fn has_fan_control(&self) -> bool {
         false
     }
-    /// Whether that interface still exists. The driver can be unloaded at any time.
-    fn fan_interface_present(&self) -> bool {
-        self.has_fan_control()
-    }
-    /// The setting currently reported by the driver, for diagnostics.
+    /// The setting currently reported by the driver. `None` if it cannot be read or understood,
+    /// for example because the driver was unloaded.
     fn read_fan_command(&self) -> Option<FanCommand> {
         None
     }
@@ -291,10 +288,9 @@ impl VendorExtension for AcerNitroExtension {
     }
 
     fn augment_capabilities(&self, caps: &mut DeviceCapabilities) {
-        if self.fan_path.is_some() {
-            caps.has_independent_fans = true;
-            caps.has_custom_fan_curve = true;
-        }
+        let has_fans = self.read_fan_command().is_some();
+        caps.has_independent_fans |= has_fans;
+        caps.has_custom_fan_curve |= has_fans;
         if let Some(ref dir) = self.sense_dir {
             if is_writable_attr(&dir.join("usb_charging")) {
                 caps.has_usb_off_charging = true;
@@ -355,10 +351,6 @@ impl VendorExtension for AcerNitroExtension {
 
     fn has_fan_control(&self) -> bool {
         self.fan_path.is_some()
-    }
-
-    fn fan_interface_present(&self) -> bool {
-        self.fan_path.as_ref().is_some_and(|path| path.exists())
     }
 
     fn read_fan_command(&self) -> Option<FanCommand> {

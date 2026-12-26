@@ -386,6 +386,8 @@ impl SessionSync {
         self.stepped_back = false;
         self.note_changes(now, request);
         if self.pending.is_some() {
+            // Also without permission to switch: this only confirms our own switch or restores what
+            // it changed, which must not stay half done. All other switches need `wants_switch`.
             return self.settle(now);
         }
         if !self.is_due(now) {

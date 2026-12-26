@@ -85,6 +85,16 @@ pub struct DisplayTelemetry {
 }
 
 impl DisplayTelemetry {
+    /// Whether a session sees an active internal panel that offers more than one rate. 59.94 and
+    /// 60 Hz count as the same one, because requests are whole numbers.
+    pub fn can_change_rate(&self) -> bool {
+        self.report.as_ref().filter(|report| report.observed.is_some()).is_some_and(|report| {
+            let mut rates = report.available_mhz.iter().map(|mhz| (mhz + 500) / 1000);
+            let first = rates.next();
+            rates.any(|hz| Some(hz) != first)
+        })
+    }
+
     /// Observed internal panel rate in whole Hz, `None` while no session reports one.
     pub fn observed_hz(&self) -> Option<u16> {
         let observed = self.report.as_ref()?.observed.as_ref()?;
