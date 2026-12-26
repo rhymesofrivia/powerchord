@@ -8,6 +8,7 @@ use crate::config::PowerChordConfig;
 use crate::control::ControlReport;
 use crate::device::{DeviceCapabilities, DeviceInfo};
 use crate::sensors::SensorTelemetry;
+use crate::display::DisplayTelemetry;
 
 /// Reported runtime power state for the discrete GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +113,12 @@ pub struct TelemetrySnapshot {
     pub battery_power_w: f32,
     pub estimated_hours_remaining: Option<f32>,
     pub on_ac_power: bool,
+    /// Legacy: the *requested* rate, despite its name. Older session agents apply this value, so
+    /// it must never become 0 or an observation. Use `display` for the truth.
     pub active_refresh_hz: u16,
+    /// Requested and observed display state. Absent in snapshots of older daemons.
+    #[serde(default)]
+    pub display: Option<DisplayTelemetry>,
     pub warnings: Vec<String>,
     /// Validity, source and age of the readings above, plus the individual channels. `None` when
     /// talking to a daemon that predates it. The plain fields above are 0 when a value is unknown.

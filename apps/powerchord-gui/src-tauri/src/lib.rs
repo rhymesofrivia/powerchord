@@ -1,13 +1,14 @@
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use powerchord_core::{
-    AutomationConfig, ChordId, ChordProfile, DisplayManager, FanCurve, FanMode, HardwareBackend,
+    AutomationConfig, ChordId, ChordProfile, FanCurve, FanMode, HardwareBackend,
     KeyboardConfig, MockNitro16Backend, MockWorkload, PowerChordConfig, SystemSnapshot, ThemeId,
     UsbOffCharging,
 };
+use powerchord_ipc::session::{DisplaySessionClient, POLL_INTERVAL};
 use powerchord_ipc::{resolve_client_socket_path, send_request, IpcRequest, IpcResponse};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -27,7 +28,40 @@ pub struct AppState {
     window_open: Arc<AtomicBool>,
     daemon_connected: Arc<AtomicBool>,
     quitting: Arc<AtomicBool>,
-    last_applied_hz: Arc<AtomicU16>,
+    /// Wakes the display session thread so that a profile switch is applied without delay.
+    display_nudge: Mutex<mpsc::Sender<()>>,
+}
+
+/// The frontend shows `active_refresh_hz` as the panel's current rate, but the daemon sends the
+/// requested one there. Replaces it with the observed rate. Without an observation it becomes 0:
+/// "0 Hz" is plainly not a measurement, whereas the requested rate would look like one. The
+/// simulated panel always follows the profile.
+fn show_observed_refresh(mut snapshot: SystemSnapshot) -> SystemSnapshot {
+    if !snapshot.is_mock {
+        let display = snapshot.telemetry.display.as_ref();
+        snapshot.telemetry.active_refresh_hz =
+            display.and_then(|display| display.observed_hz()).unwrap_or(0);
+    }
+    snapshot
+}
+
+/// Keeps the internal panel in sync while the app runs, including when only the tray is open.
+fn spawn_display_session() -> mpsc::Sender<()> {
+    let (nudge, wake) = mpsc::channel();
+    thread::spawn(move || {
+        let mut client = DisplaySessionClient::for_desktop(|request| {
+            send_request(&resolve_client_socket_path(), request)
+        });
+        loop {
+            client.step();
+            match wake.recv_timeout(POLL_INTERVAL) {
+                Ok(()) => while wake.try_recv().is_ok() {},
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    nudge
 }
 
 impl AppState {
@@ -37,7 +71,7 @@ impl AppState {
         let window_open = Arc::new(AtomicBool::new(initially_open));
         let daemon_connected = Arc::new(AtomicBool::new(false));
         let quitting = Arc::new(AtomicBool::new(false));
-        let last_applied_hz = Arc::new(AtomicU16::new(0));
+        let display_nudge = Mutex::new(spawn_display_session());
 
         let ticker = Arc::clone(&embedded);
         let ticker_win = Arc::clone(&window_open);
@@ -58,20 +92,7 @@ impl AppState {
             window_open,
             daemon_connected,
             quitting,
-            last_applied_hz,
-        }
-    }
-
-    fn sync_display_hz_if_needed(&self, snapshot: &SystemSnapshot) {
-        if snapshot.is_mock {
-            return;
-        }
-        let target_hz = snapshot.telemetry.active_refresh_hz;
-        let prev = self.last_applied_hz.swap(target_hz, Ordering::Relaxed);
-        if prev != target_hz && target_hz > 0 {
-            thread::spawn(move || {
-                let _ = DisplayManager::apply_refresh_rate(target_hz, false);
-            });
+            display_nudge,
         }
     }
 
@@ -107,6 +128,7 @@ impl AppState {
             IpcRequest::SetSimDiscordHog { enabled } => backend.set_sim_discord_hog(enabled),
             IpcRequest::SetSimAcPower { on_ac } => backend.set_sim_ac_power(on_ac),
             IpcRequest::SetSimWorkload { workload } => backend.set_sim_workload(workload),
+            IpcRequest::ReportDisplay { report } => backend.report_display(report),
         };
 
         result.map_err(|e| e.to_string())?;
@@ -115,12 +137,17 @@ impl AppState {
 
     fn dispatch(&self, request: IpcRequest) -> Result<GuiStateResponse, String> {
         let socket = resolve_client_socket_path();
+        let changes_state = !matches!(request, IpcRequest::GetSnapshot);
         match send_request(&socket, &request) {
             Ok(IpcResponse::Ok { snapshot }) => {
                 self.daemon_connected.store(true, Ordering::Relaxed);
-                self.sync_display_hz_if_needed(&snapshot);
+                if changes_state {
+                    if let Ok(nudge) = self.display_nudge.lock() {
+                        let _ = nudge.send(());
+                    }
+                }
                 Ok(GuiStateResponse {
-                    snapshot: *snapshot,
+                    snapshot: show_observed_refresh(*snapshot),
                     connection: "daemon",
                 })
             }
@@ -433,4 +460,48 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use powerchord_core::display::{
+        DisplayBackendKind, DisplayReport, DisplaySyncStatus, ObservedMode,
+    };
+
+    fn shown_hz(snapshot: &SystemSnapshot) -> u16 {
+        show_observed_refresh(snapshot.clone())
+            .telemetry
+            .active_refresh_hz
+    }
+
+    #[test]
+    fn frontend_gets_the_observed_rate_and_never_the_request() {
+        let mut backend = MockNitro16Backend::in_memory();
+        backend.set_chord(ChordId::Max).unwrap();
+        assert_eq!(shown_hz(&backend.snapshot()), 165, "simulated panel");
+
+        let mut snapshot = backend.snapshot();
+        snapshot.is_mock = false;
+        assert_eq!(shown_hz(&snapshot), 0, "nobody reported yet");
+        snapshot.telemetry.display.as_mut().unwrap().report = Some(DisplayReport {
+            backend: DisplayBackendKind::KdeKscreen,
+            requested_hz: 165,
+            status: DisplaySyncStatus::Kept,
+            reason: None,
+            selected_mhz: None,
+            observed: Some(ObservedMode {
+                connector: "eDP-1".to_string(),
+                mode_id: "1".to_string(),
+                width: 2560,
+                height: 1600,
+                refresh_mhz: 239_881,
+            }),
+            variable_refresh: None,
+            available_mhz: Vec::new(),
+        });
+        assert_eq!(shown_hz(&snapshot), 240);
+        snapshot.telemetry.display = None;
+        assert_eq!(shown_hz(&snapshot), 0, "daemon before phase 7");
+    }
 }

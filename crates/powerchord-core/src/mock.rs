@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use crate::backend::{CoreError, HardwareBackend};
 use crate::battery::BatterySummary;
@@ -9,6 +10,7 @@ use crate::control::{
 };
 use crate::device::{DeviceCapabilities, DeviceInfo};
 use crate::cooling::{FanControlState, FanControlStatus};
+use crate::display::{DisplayReport, DisplayReportSlot};
 use crate::fan::{FanCurve, FanCurveState};
 use crate::sensors::{SampleStatus, SensorSample, SensorTelemetry};
 use crate::telemetry::{
@@ -46,6 +48,7 @@ pub struct MockNitro16Backend {
     battery_power_w: f32,
     estimated_hours_remaining: Option<f32>,
     warnings: Vec<String>,
+    display_report: DisplayReportSlot,
     tick_count: u64,
 }
 
@@ -81,6 +84,7 @@ impl MockNitro16Backend {
             battery_power_w: 0.0,
             estimated_hours_remaining: None,
             warnings: Vec::new(),
+            display_report: DisplayReportSlot::default(),
             tick_count: 0,
         };
         backend.recompute_derived_instant();
@@ -468,6 +472,8 @@ impl HardwareBackend for MockNitro16Backend {
     }
 
     fn snapshot(&self) -> SystemSnapshot {
+        let requested_hz = self.config.active_profile().display_refresh_hz;
+        let display = self.display_report.telemetry(requested_hz, Instant::now());
         SystemSnapshot {
             device: self.device.clone(),
             capabilities: self.capabilities.clone(),
@@ -492,7 +498,8 @@ impl HardwareBackend for MockNitro16Backend {
                     .estimated_hours_remaining
                     .map(|h| (h * 10.0).round() / 10.0),
                 on_ac_power: self.sim.on_ac_power,
-                active_refresh_hz: self.config.active_profile().display_refresh_hz,
+                active_refresh_hz: requested_hz,
+                display: Some(display),
                 warnings: self.warnings.clone(),
                 sensors: Some(self.simulated_sensors()),
             },
@@ -685,6 +692,10 @@ impl HardwareBackend for MockNitro16Backend {
             return Ok(());
         }
         Err(CoreError::ProcessNotFound(pid))
+    }
+
+    fn report_display(&mut self, report: DisplayReport) -> Result<(), CoreError> {
+        self.display_report.store(report, Instant::now())
     }
 
     fn set_sim_hdmi(&mut self, connected: bool) -> Result<(), CoreError> {

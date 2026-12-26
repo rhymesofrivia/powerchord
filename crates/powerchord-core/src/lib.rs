@@ -41,10 +41,8 @@ pub use cpu::{CpuPowerConstraint, CpuPowerDomain};
 pub use device::{DeviceCapabilities, DeviceInfo};
 pub use diagnostics::{DiagnosticsReport, FanInterfaceReport, GpuReport};
 pub use display::{
-    is_internal_panel_name, parse_hyprland_monitors_json, parse_kscreen_json,
-    parse_sway_outputs_json, parse_xrandr_output, plan_hyprland_hz, plan_kscreen_hz,
-    plan_sway_hz, plan_xrandr_hz, DisplayBackendKind, DisplayCommandPlan, DisplayManager,
-    DisplayModeInfo, InternalPanelInfo,
+    is_internal_panel_name, DesktopSession, DisplayBackendKind, DisplayConfig, DisplayReport,
+    DisplayReportSlot, DisplaySyncStatus, DisplayTelemetry, ObservedMode, SessionSync, SyncRequest,
 };
 pub use fan::{FanCommand, FanCurve, FanCurveState, FanPoint};
 pub use gpu::{GpuConnector, GpuDevice, GpuRole};

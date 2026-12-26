@@ -3,6 +3,7 @@ use thiserror::Error;
 use crate::chord::{ChordId, ChordProfile, FanMode};
 use crate::config::{AutomationConfig, KeyboardConfig, ThemeId, UsbOffCharging};
 use crate::device::{DeviceCapabilities, DeviceInfo};
+use crate::display::DisplayReport;
 use crate::fan::FanCurve;
 use crate::telemetry::{MockWorkload, SystemSnapshot};
 
@@ -63,6 +64,13 @@ pub trait HardwareBackend: Send {
     }
 
     fn release_dgpu_process(&mut self, pid: u32) -> Result<(), CoreError>;
+
+    /// Stores what the user session observed on the internal panel. Never touches hardware.
+    fn report_display(&mut self, _report: DisplayReport) -> Result<(), CoreError> {
+        Err(CoreError::InvalidParameter(
+            "display reports are not supported by this backend".to_string(),
+        ))
+    }
 
     // Simulation controls (no-op or unsupported on real hardware backends in future phases).
     fn set_sim_hdmi(&mut self, connected: bool) -> Result<(), CoreError>;

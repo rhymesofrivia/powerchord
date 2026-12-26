@@ -94,6 +94,7 @@ fn apply_request(backend: &mut dyn HardwareBackend, request: IpcRequest) -> IpcR
         IpcRequest::SetSimDiscordHog { enabled } => backend.set_sim_discord_hog(enabled),
         IpcRequest::SetSimAcPower { on_ac } => backend.set_sim_ac_power(on_ac),
         IpcRequest::SetSimWorkload { workload } => backend.set_sim_workload(workload),
+        IpcRequest::ReportDisplay { report } => backend.report_display(report),
     };
 
     match result {

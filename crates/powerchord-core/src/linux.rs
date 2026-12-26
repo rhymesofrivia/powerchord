@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::acer::{unsupported, AcerNitroExtension, GenericLaptopExtension, VendorExtension};
 use crate::backend::{CoreError, HardwareBackend};
@@ -12,7 +12,7 @@ use crate::config::{AutomationConfig, KeyboardConfig, PowerChordConfig, ThemeId,
 use crate::control::control_id;
 use crate::device::{DeviceCapabilities, DeviceInfo};
 use crate::cooling::{CoolingController, CoolingInputs};
-use crate::display::is_internal_panel_name;
+use crate::display::{is_internal_panel_name, DisplayReport, DisplayReportSlot};
 use crate::fan::FanCurve;
 use crate::gpu::{enumerate_gpus, GpuDevice, GpuRole};
 use crate::nvml::{NvmlApi, NvmlClient, NvmlLoader, NvmlTelemetry};
@@ -174,6 +174,7 @@ pub struct LinuxStandardBackend {
     idle_workload_ticks: u32,
     manual_override: bool,
     last_note: Option<String>,
+    display_report: DisplayReportSlot,
     tick_count: u64,
 }
 
@@ -275,6 +276,7 @@ impl LinuxStandardBackend {
             estimated_hours_remaining: None,
             on_ac_power: true,
             active_refresh_hz: config.active_profile().display_refresh_hz,
+            display: None,
             warnings: Vec::new(),
             sensors: None,
         };
@@ -314,6 +316,7 @@ impl LinuxStandardBackend {
             idle_workload_ticks: 0,
             manual_override: false,
             last_note: None,
+            display_report: DisplayReportSlot::default(),
             tick_count: 0,
         };
 
@@ -847,6 +850,7 @@ impl LinuxStandardBackend {
                 .map(|h| (h * 10.0).round() / 10.0),
             on_ac_power,
             active_refresh_hz: self.config.active_profile().display_refresh_hz,
+            display: None, // filled in by `snapshot`
             warnings,
             sensors: Some(samples),
         };
@@ -996,7 +1000,10 @@ impl HardwareBackend for LinuxStandardBackend {
     }
 
     fn snapshot(&self) -> SystemSnapshot {
+        let requested_hz = self.config.active_profile().display_refresh_hz;
         let mut telemetry = self.telemetry.clone();
+        telemetry.active_refresh_hz = requested_hz;
+        telemetry.display = Some(self.display_report.telemetry(requested_hz, Instant::now()));
         if let Some(samples) = &mut telemetry.sensors {
             samples.age_by(self.sample_age());
             samples.fan_control = self.cooling.status(
@@ -1185,6 +1192,10 @@ impl HardwareBackend for LinuxStandardBackend {
         self.terminate_dgpu_process(pid)?;
         self.refresh_telemetry();
         Ok(())
+    }
+
+    fn report_display(&mut self, report: DisplayReport) -> Result<(), CoreError> {
+        self.display_report.store(report, Instant::now())
     }
 
     fn set_sim_hdmi(&mut self, _connected: bool) -> Result<(), CoreError> {

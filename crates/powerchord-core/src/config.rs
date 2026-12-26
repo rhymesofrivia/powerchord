@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::CoreError;
 use crate::chord::{ChordId, ChordProfile};
+use crate::display::DisplayConfig;
 
 /// Subtle keyboard backlight animation presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +93,8 @@ pub struct PowerChordConfig {
     #[serde(default)]
     pub allow_pcie_remove: bool,
     pub theme: ThemeId,
+    #[serde(default)]
+    pub display: DisplayConfig,
     pub automation: AutomationConfig,
     pub keyboard: KeyboardConfig,
     pub profiles: BTreeMap<ChordId, ChordProfile>,
@@ -111,6 +114,7 @@ impl Default for PowerChordConfig {
             boot_sound: false,
             allow_pcie_remove: false,
             theme: ThemeId::SlateDark,
+            display: DisplayConfig::default(),
             automation: AutomationConfig::default(),
             keyboard: KeyboardConfig::default(),
             profiles,
