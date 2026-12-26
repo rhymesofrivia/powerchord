@@ -3,7 +3,7 @@
 Record each feature separately. A model can report temperatures while leaving
 fan control to firmware. A passing build alone says nothing about that control.
 
-**No control has been verified on physical hardware since the Phase 5 handoff.** Phases 6 to 9 were developed on a Lenovo laptop that has no Acer interfaces. On it, PowerChord only read values. Every write below was tested against temporary sysfs trees and simulated drivers.
+**Initial hardware checks were performed on an Acer Nitro 16 AN16-41** (CachyOS / Kernel 7.4.0-5-cachyos / KDE Plasma Wayland / NVIDIA 620.85.02) at `aeee598` with the **pre-PR#2** `powerchord-acer-wmi` DKMS driver still loaded. The updated driver in `drivers/powerchord-acer-wmi/`, `SIGKILL` recovery and suspend/resume with a custom curve have not yet been exercised on physical hardware. Earlier Phases 6 to 9 development was tested read-only on a Lenovo laptop against temporary sysfs trees and simulated drivers.
 
 | Area | Evidence | Next check |
 | --- | --- | --- |
@@ -55,7 +55,12 @@ Use one of **untested**, **simulated**, **fixture**, **observed**, **write verif
 | Commit | Model / CPU / GPU | Distro / kernel / driver | Desktop | Feature / source | Result and units | Restored? |
 | --- | --- | --- | --- | --- | --- | --- |
 | 60903a9 | Lenovo 21U0 / Ryzen 9 8940HX / AMD iGPU + NVIDIA dGPU | CachyOS / 7.4.0-4 | KDE Plasma | CPU temperature, fan RPM, battery, panel mode | observed | nothing written |
-| | | | | | | |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | `powerchord diagnostics` & read-only D3cold | observed | nothing written |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / pre-PR#2 DKMS | KDE Plasma Wayland | Fan full speed (7000/6867 RPM), custom `29,0` while GPU D3cold (CPU ~2600, GPU ~1430 RPM), return to `0,0` | write verified | yes (`0,0`) |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | RTD3 D3cold with `powerchordd` running (~7 min 32 s uninterrupted when Discord uses Radeon Vulkan ICD) | observed | n/a |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | GPU TGP limit (range 5–140 W read, current limit N/A, mobile VBIOS write unsupported) | unsupported | n/a |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | `eDP-1` refresh switch 165.002 -> 60.025 -> 165.002 Hz preserving `HDMI-A-2`, resolution and scale 1.15 | write verified | yes (165.002 Hz) |
+| aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 | KDE Plasma Wayland | `BAT1` charge-based Wh (90.61 design / 66.44 full, ~73.3% health) & `scope=Device` headset filter | observed | nothing written |
 
 Omit serial numbers, machine IDs, usernames, absolute personal paths, process
 lists and raw configuration dumps. Review attachments before sharing.
