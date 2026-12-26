@@ -1,6 +1,7 @@
 mod auth;
 mod dbus_bridge;
 mod holds;
+mod hotkey;
 mod server;
 mod socket;
 #[cfg(test)]
@@ -272,6 +273,12 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     );
 
     let mut ticker = tokio::spawn(control_loop(Arc::clone(&daemon), Watchdog::from_env()));
+    let is_read_only = args.read_only || (mode_label == "linux" && uid != 0);
+    let hotkey = if mode_label == "linux" && !is_read_only {
+        Some(tokio::spawn(hotkey::run_mode_key_listener(Arc::clone(&daemon))))
+    } else {
+        None
+    };
 
     // In the background, because the bus can take long to answer. The handle also keeps the D-Bus
     // connection alive for the lifetime of the daemon.
@@ -300,6 +307,9 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
 
     ticker.abort();
+    if let Some(hotkey) = &hotkey {
+        hotkey.abort();
+    }
     if let Some(bridge) = &bridge {
         bridge.abort();
     }

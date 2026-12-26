@@ -2936,8 +2936,16 @@ static void acer_wmi_notify(union acpi_object *obj, void *context)
         pr_info("pressed turbo button - %d\n", return_value.key_num);
         if (return_value.key_num == 0x4 && !has_cap(ACER_CAP_NITRO_SENSE_V4))
             acer_toggle_turbo();
-        if ((return_value.key_num == 0x5 || (return_value.key_num == 0x4 && has_cap(ACER_CAP_NITRO_SENSE_V4))) && has_cap(ACER_CAP_PLATFORM_PROFILE))
+        if (return_value.key_num == 0x4 && has_cap(ACER_CAP_NITRO_SENSE_V4))
+        {
+            /* Report KEY_PROG4 so userspace (powerchordd) owns profile cycling and LED sync. */
+            if (acer_wmi_input_dev)
+                sparse_keymap_report_event(acer_wmi_input_dev, 0x24, 1, true);
+        }
+        else if (return_value.key_num == 0x5 && has_cap(ACER_CAP_PLATFORM_PROFILE))
+        {
             acer_thermal_profile_change();
+        }
         break;
     case WMID_AC_EVENT:
         if (has_cap(ACER_CAP_PREDATOR_SENSE))
