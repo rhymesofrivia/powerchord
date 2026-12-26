@@ -9,6 +9,7 @@ const NVML_ERROR_NOT_SUPPORTED: c_uint = 3;
 const NVML_ERROR_NO_PERMISSION: c_uint = 4;
 const NVML_ERROR_INSUFFICIENT_SIZE: c_uint = 7;
 const NVML_TEMPERATURE_GPU: c_uint = 0;
+const NVML_CLOCK_GRAPHICS: c_uint = 0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -41,6 +42,8 @@ type FnDeviceGetPowerLimitConstraints =
     unsafe extern "C" fn(NvmlDevice, *mut c_uint, *mut c_uint) -> c_uint;
 type FnDeviceSetPowerLimit = unsafe extern "C" fn(NvmlDevice, c_uint) -> c_uint;
 type FnDeviceGetMilliwatts = unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> c_uint;
+type FnDeviceGetMaxClockInfo = unsafe extern "C" fn(NvmlDevice, c_uint, *mut c_uint) -> c_uint;
+type FnDeviceSetGpuLockedClocks = unsafe extern "C" fn(NvmlDevice, c_uint, c_uint) -> c_uint;
 type FnDeviceResetGpuLockedClocks = unsafe extern "C" fn(NvmlDevice) -> c_uint;
 type FnDeviceGetRunningProcesses =
     unsafe extern "C" fn(NvmlDevice, *mut c_uint, *mut NvmlProcessInfo) -> c_uint;
@@ -66,10 +69,21 @@ pub trait NvmlApi: Send {
     fn uuid(&self, pci_bdf: &str) -> Option<String>;
     fn power_limits(&self, pci_bdf: &str) -> Result<PowerLimits, PowerLimitError>;
     fn set_power_limit_mw(&self, pci_bdf: &str, milliwatts: u32) -> Result<(), PowerLimitError>;
-    /// Drops a clock lock left behind by an older PowerChord version. There is deliberately no
-    /// way to set one: a clock cap does not guarantee watts and NVML cannot report the previous
-    /// lock, so it could not be restored.
+    /// Drops a clock lock left behind by an older PowerChord version or an opt-in MHz cap.
     fn reset_locked_clocks(&self, pci_bdf: &str) -> Result<(), PowerLimitError>;
+    /// Maximum supported graphics clock in MHz, when reported by the driver.
+    fn max_graphics_clock_mhz(&self, _pci_bdf: &str) -> Result<u32, PowerLimitError> {
+        Err(PowerLimitError::NotSupported)
+    }
+    /// Sets an explicit opt-in graphics clock lock range `(min_mhz, max_mhz)`.
+    fn set_locked_clocks_mhz(
+        &self,
+        _pci_bdf: &str,
+        _min_mhz: u32,
+        _max_mhz: u32,
+    ) -> Result<(), PowerLimitError> {
+        Err(PowerLimitError::NotSupported)
+    }
 }
 
 /// Creates an NVML connection. Only called while the selected GPU is already active.
@@ -284,6 +298,35 @@ impl NvmlApi for NvmlClient {
         }
         .map_err(|_| PowerLimitError::NotSupported)?;
         check(unsafe { reset(dev) })
+    }
+
+    fn max_graphics_clock_mhz(&self, pci_bdf: &str) -> Result<u32, PowerLimitError> {
+        let dev = self.require_handle(pci_bdf)?;
+        let get = unsafe {
+            self.lib
+                .get::<FnDeviceGetMaxClockInfo>(b"nvmlDeviceGetMaxClockInfo\0")
+        }
+        .map_err(|_| PowerLimitError::NotSupported)?;
+        let mut mhz: c_uint = 0;
+        check(unsafe { get(dev, NVML_CLOCK_GRAPHICS, &mut mhz) })?;
+        (mhz > 0)
+            .then_some(mhz)
+            .ok_or_else(|| PowerLimitError::Other("geçersiz azami GPU saat hızı".into()))
+    }
+
+    fn set_locked_clocks_mhz(
+        &self,
+        pci_bdf: &str,
+        min_mhz: u32,
+        max_mhz: u32,
+    ) -> Result<(), PowerLimitError> {
+        let dev = self.require_handle(pci_bdf)?;
+        let set = unsafe {
+            self.lib
+                .get::<FnDeviceSetGpuLockedClocks>(b"nvmlDeviceSetGpuLockedClocks\0")
+        }
+        .map_err(|_| PowerLimitError::NotSupported)?;
+        check(unsafe { set(dev, min_mhz, max_mhz) })
     }
 }
 

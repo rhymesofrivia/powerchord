@@ -6,6 +6,8 @@
     label,
     disabled,
     watts = false,
+    unit,
+    step,
     onchange,
   }: {
     value: number;
@@ -14,8 +16,12 @@
     label: string;
     disabled: boolean;
     watts?: boolean;
+    unit?: string;
+    step?: number;
     onchange: (v: number) => Promise<void>;
   } = $props();
+  const suffix = $derived(unit ?? (watts ? " W" : "%"));
+  const fmt = (v: number) => (suffix === "%" ? "%" + v : v + suffix);
   let draft = $state<number | null>(null);
   let shown = $derived(draft ?? value);
   let pointer: number | null = null,
@@ -49,14 +55,14 @@
 
 <div class={[{ watts }]}>
   <div class="between">
-    {label}<strong>{watts ? shown + " W" : "%" + shown}</strong>
+    {label}<strong>{fmt(shown)}</strong>
   </div>
   <input
     type="range"
     aria-label={label}
     {min}
     {max}
-    step={watts ? 1 : min % 5 === 0 ? 5 : 1}
+    step={step ?? (watts ? 1 : min % 5 === 0 ? 5 : 1)}
     {disabled}
     value={shown}
     style:--fill={percent(shown) + "%"}
@@ -99,7 +105,7 @@
             void finish();
           }}
         >
-          {n} W
+          {n}{suffix}
         </button>
       {/each}
     </div>

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  batteryInfo, cpuReading, fanReading, gpuLimit, panelRates, panelReading, temperature,
+  batteryInfo, cpuReading, fanReading, gpuClockCap, gpuLimit, panelRates, panelReading, temperature,
 } from "../src/lib/hardware.ts";
 
 function snapshot() {
@@ -102,4 +102,20 @@ test("unsupported mobile GPU formats enforced ceiling cleanly", () => {
   assert.equal(limit.slider, null);
   assert.equal(limit.observed, 130.8);
   assert.equal(limit.note, "Okunan 130.8 W · Güç sınırı ayarlanamıyor");
+});
+
+test("opt-in GPU clock cap stays separate from wattage and defaults off", () => {
+  const s = snapshot();
+  s.controls.controls.push({
+    id: "gpu-clock-limit", status: "firmware-default", unit: "MHz",
+    range: { min: 600, max: 3105, step: 15, default: null },
+  });
+  let cap = gpuClockCap(s);
+  assert.equal(cap.supported, true);
+  assert.equal(cap.enabled, false);
+  assert.equal(cap.value, 2100);
+  s.config.profiles.medium.dgpu_clock_cap_mhz = 2250;
+  cap = gpuClockCap(s);
+  assert.equal(cap.enabled, true);
+  assert.equal(cap.value, 2250);
 });

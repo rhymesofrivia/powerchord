@@ -70,6 +70,26 @@ export function gpuLimit(s: SystemSnapshot) {
   return { slider, requested, applied, observed, note, reason: state?.reason };
 }
 
+export function gpuClockCap(s: SystemSnapshot) {
+  const p = s.config.profiles[s.active_chord];
+  const state = s.controls?.controls.find(c => c.id === "gpu-clock-limit");
+  const supported = s.capabilities.has_dgpu && Boolean(state?.range);
+  const min = state?.range?.min ?? 600;
+  const max = state?.range?.max ?? 3000;
+  const requested = typeof p.dgpu_clock_cap_mhz === "number" ? p.dgpu_clock_cap_mhz : null;
+  const enabled = requested !== null;
+  const value = Math.min(max, Math.max(min, requested ?? Math.min(2100, max)));
+  return {
+    supported,
+    enabled,
+    value,
+    min,
+    max,
+    status: state?.status ?? "firmware-default",
+    reason: state?.reason ?? null,
+  };
+}
+
 export function batteryInfo(s: SystemSnapshot) {
   const b = s.is_mock ? undefined : s.controls?.battery;
   const limit = b?.charge_limit;

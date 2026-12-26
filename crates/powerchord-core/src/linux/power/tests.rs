@@ -28,6 +28,8 @@ struct DriverState {
     sysfs: PathBuf,
     telemetry_processes: Vec<(u32, u32)>,
     telemetry_gpu_usage_pct: Option<f32>,
+    max_clock_mhz: Option<u32>,
+    clock_locks: Vec<(String, u32, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -155,6 +157,25 @@ impl NvmlApi for FakeNvml {
     fn reset_locked_clocks(&self, bdf: &str) -> Result<(), PowerLimitError> {
         self.touch(bdf);
         self.0 .0.lock().unwrap().clock_resets += 1;
+        Ok(())
+    }
+    fn max_graphics_clock_mhz(&self, bdf: &str) -> Result<u32, PowerLimitError> {
+        self.touch(bdf);
+        self.0
+             .0
+            .lock()
+            .unwrap()
+            .max_clock_mhz
+            .ok_or(PowerLimitError::NotSupported)
+    }
+    fn set_locked_clocks_mhz(
+        &self,
+        bdf: &str,
+        min_mhz: u32,
+        max_mhz: u32,
+    ) -> Result<(), PowerLimitError> {
+        self.touch(bdf);
+        self.0 .0.lock().unwrap().clock_locks.push((bdf.to_string(), min_mhz, max_mhz));
         Ok(())
     }
 }
@@ -1519,4 +1540,56 @@ fn charge_thresholds_are_compared_exactly_and_per_battery() {
         let seen: Vec<_> = info.observations.iter().map(|o| (&*o.device, o.percent)).collect();
         assert_eq!(seen, [("BAT0", first.parse().ok()), ("BAT1", second.parse().ok())], "{case}");
     }
+}
+
+#[test]
+fn opt_in_gpu_clock_cap_applies_once_resets_on_switch_and_shutdown() {
+    let (t, _) = nvidia_tree("e2e-clock-cap", "active");
+    let driver = FakeDriver::default().with_gpu(&t, GPU, 5, 140, 80);
+    driver.0.lock().unwrap().max_clock_mhz = Some(3105);
+    let mut b = backend(&t, &driver, None, false);
+
+    let mut profile = b.snapshot().config.profiles[&ChordId::Medium].clone();
+    profile.dgpu_clock_cap_mhz = Some(2100);
+    b.update_chord_profile(profile.clone()).unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_locks, vec![(GPU.to_string(), 0, 2100)]);
+    let state = control(&b, control_id::GPU_CLOCK_LIMIT);
+    assert_eq!(state.status, ControlStatus::Applied);
+    assert_eq!(state.applied, Some(ControlValue::Number(2100)));
+
+    // Subsequent ticks do not re-issue the clock lock.
+    for _ in 0..5 {
+        b.tick();
+    }
+    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), 1);
+
+    // Switching to another profile without a cap resets locked clocks.
+    b.set_chord(ChordId::Max).unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_resets, 1);
+    assert_eq!(control(&b, control_id::GPU_CLOCK_LIMIT).status, ControlStatus::FirmwareDefault);
+
+    // Re-applying on Medium and shutting down resets clocks automatically.
+    b.set_chord(ChordId::Medium).unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), 2);
+    b.shutdown().unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_resets, 2);
+}
+
+#[test]
+fn opt_in_gpu_clock_cap_defers_while_gpu_is_suspended_and_applies_on_wake() {
+    let (t, pci) = nvidia_tree("e2e-clock-cap-sleep", "suspended");
+    let driver = FakeDriver::default().with_gpu(&t, GPU, 5, 140, 80);
+    driver.0.lock().unwrap().max_clock_mhz = Some(3105);
+    let mut b = backend(&t, &driver, None, false);
+
+    let mut profile = b.snapshot().config.profiles[&ChordId::Medium].clone();
+    profile.dgpu_clock_cap_mhz = Some(2100);
+    b.update_chord_profile(profile).unwrap();
+    assert!(driver.0.lock().unwrap().clock_locks.is_empty());
+    assert_eq!(control(&b, control_id::GPU_CLOCK_LIMIT).status, ControlStatus::Deferred);
+
+    write_file(&pci.join("power/runtime_status"), "active");
+    b.tick();
+    assert_eq!(driver.0.lock().unwrap().clock_locks, vec![(GPU.to_string(), 0, 2100)]);
+    assert_eq!(control(&b, control_id::GPU_CLOCK_LIMIT).status, ControlStatus::Applied);
 }

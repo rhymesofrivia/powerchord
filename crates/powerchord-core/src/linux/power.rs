@@ -11,8 +11,8 @@ use crate::battery::{
     read_battery_summary, BatterySummary, ChargeLimitInfo, ChargeLimitKind,
 };
 use crate::control::{
-    control_id, sysfs_write, write_verified, ControlReport, ControlState, ControlStatus,
-    WriteResult,
+    control_id, sysfs_write, write_verified, ControlRange, ControlReport, ControlState,
+    ControlStatus, ControlValue, WriteResult,
 };
 use crate::cpu::{self, CpuPowerMonitor};
 use crate::gpu::{
@@ -21,7 +21,8 @@ use crate::gpu::{
 };
 use crate::gpu_ownership::OwnershipFile;
 use crate::gpu_power::{
-    GpuPowerController, GpuPowerRequest, HwmonPort, NvmlPort, PowerLimitPort, Release,
+    GpuPowerController, GpuPowerRequest, HwmonPort, NvmlPort, PowerLimitError, PowerLimitPort,
+    Release,
 };
 use crate::gpu_usage::ensure_unused;
 use crate::platform::{self, finish_write, validate_brightness, DeepPowerSave};
@@ -47,6 +48,9 @@ pub(super) struct PowerRuntime {
     ownership: Option<OwnershipFile>,
     /// What the shutdown could not restore.
     shutdown_notes: Vec<String>,
+    gpu_clock_cap_applied: Option<u32>,
+    gpu_max_clock_mhz: Option<u32>,
+    gpu_clock_state: Option<ControlState>,
     gpu_poll: GpuPoll,
     /// The same for the sensors of the other GPUs, by PCI address.
     other_polls: BTreeMap<String, GpuPoll>,
@@ -77,6 +81,9 @@ impl PowerRuntime {
             former_gpus: Vec::new(),
             ownership,
             shutdown_notes: Vec::new(),
+            gpu_clock_cap_applied: None,
+            gpu_max_clock_mhz: None,
+            gpu_clock_state: None,
             gpu_poll: GpuPoll::default(),
             other_polls: BTreeMap::new(),
             cpu_power: CpuPowerMonitor::default(),
@@ -340,6 +347,7 @@ impl LinuxStandardBackend {
         self.apply_dgpu_policy(profile);
         self.power.gpu_power.request_apply();
         self.reconcile_gpu_power();
+        self.reconcile_gpu_clock_cap();
         self.release_nvml_if_idle_policy();
     }
 
@@ -563,10 +571,186 @@ impl LinuxStandardBackend {
             }
             Err(PortError::Unavailable(why)) => Err(why.to_string()),
         };
+        if result.is_ok() {
+            self.power.gpu_clock_cap_applied = None;
+            if self.config.active_profile().dgpu_clock_cap_mhz.is_some() {
+                self.config.active_profile_mut().dgpu_clock_cap_mhz = None;
+                self.persist_config();
+            }
+            self.reconcile_gpu_clock_cap();
+        }
         self.release_nvml_if_idle_policy();
         result.map_err(|why| {
             CoreError::InvalidParameter(format!("GPU saat kilidi sıfırlanamadı: {why}"))
         })
+    }
+
+    /// Reconciles the optional explicit GPU graphics clock cap (MHz) without waking a sleeping GPU.
+    pub(super) fn reconcile_gpu_clock_cap(&mut self) {
+        const MIN_GPU_CLOCK_CAP_MHZ: u32 = 600;
+        const DEFAULT_MAX_GPU_CLOCK_MHZ: u32 = 3000;
+
+        let Some(gpu_identity) = self
+            .power
+            .selected
+            .as_ref()
+            .filter(|_| self.power.is_nvidia() && self.dgpu_bdf.is_some())
+            .map(GpuDevice::identity)
+        else {
+            self.power.gpu_clock_state = None;
+            return;
+        };
+
+        let requested = self.config.active_profile().dgpu_clock_cap_mhz;
+        let max_mhz = self.power.gpu_max_clock_mhz.unwrap_or(DEFAULT_MAX_GPU_CLOCK_MHZ);
+        let mut state = ControlState::new(control_id::GPU_CLOCK_LIMIT, &gpu_identity, "MHz", "nvml");
+        state.requested = requested.map(ControlValue::from);
+        state.range = Some(ControlRange {
+            min: i64::from(MIN_GPU_CLOCK_CAP_MHZ),
+            max: i64::from(max_mhz.max(MIN_GPU_CLOCK_CAP_MHZ)),
+            step: Some(15),
+            default: None,
+        });
+
+        let state = if self.read_only {
+            let (status, reason) = if requested.is_some() {
+                (ControlStatus::ReadOnly, "salt-okunur mod: GPU saat tavanı yazılmadı")
+            } else {
+                (ControlStatus::FirmwareDefault, "otomatik (saat tavanı yok)")
+            };
+            state.finish(status, Some(reason.to_string()))
+        } else {
+            match requested {
+                None => {
+                    if self.power.gpu_clock_cap_applied.is_some() {
+                        match self.awake_nvml() {
+                            Ok((gpu, api)) => match api.reset_locked_clocks(&gpu.bdf) {
+                                Ok(()) => {
+                                    self.power.gpu_clock_cap_applied = None;
+                                    state.finish(
+                                        ControlStatus::FirmwareDefault,
+                                        Some("otomatik (saat tavanı kaldırıldı)".to_string()),
+                                    )
+                                }
+                                Err(err) => {
+                                    state.finish(ControlStatus::Failed, Some(err.describe()))
+                                }
+                            },
+                            Err(PortError::Asleep) => state.finish(
+                                ControlStatus::Deferred,
+                                Some("GPU uykuda; uyandığında saat tavanı sıfırlanacak".to_string()),
+                            ),
+                            Err(PortError::Unavailable(why)) => {
+                                state.finish(ControlStatus::Failed, Some(why.to_string()))
+                            }
+                        }
+                    } else {
+                        let mut discovered_max = None;
+                        if self.power.gpu_max_clock_mhz.is_none() && self.may_ask_gpu() {
+                            if let Ok((gpu, api)) = self.awake_nvml() {
+                                discovered_max = api.max_graphics_clock_mhz(&gpu.bdf).ok();
+                            }
+                        }
+                        if let Some(max) = discovered_max {
+                            self.power.gpu_max_clock_mhz = Some(max);
+                            state.range = Some(ControlRange {
+                                min: i64::from(MIN_GPU_CLOCK_CAP_MHZ),
+                                max: i64::from(max.max(MIN_GPU_CLOCK_CAP_MHZ)),
+                                step: Some(15),
+                                default: None,
+                            });
+                        }
+                        state.finish(
+                            ControlStatus::FirmwareDefault,
+                            Some("otomatik (isteğe bağlı saat tavanı kapalı)".to_string()),
+                        )
+                    }
+                }
+                Some(cap_mhz) if cap_mhz < MIN_GPU_CLOCK_CAP_MHZ => state.finish(
+                    ControlStatus::Rejected,
+                    Some(format!("saat tavanı en az {MIN_GPU_CLOCK_CAP_MHZ} MHz olmalı")),
+                ),
+                Some(cap_mhz) if self.power.gpu_clock_cap_applied == Some(cap_mhz) => {
+                    state.selected = Some(ControlValue::from(cap_mhz));
+                    state.applied = Some(ControlValue::from(cap_mhz));
+                    state.finish(
+                        ControlStatus::Applied,
+                        Some("kesin Watt garantisi değildir; çıkışta sıfırlanır".to_string()),
+                    )
+                }
+                Some(cap_mhz) => {
+                    let mut discovered_max = None;
+                    let mut applied_now = false;
+                    let outcome = match self.awake_nvml() {
+                        Ok((gpu, api)) => {
+                            if let Ok(max) = api.max_graphics_clock_mhz(&gpu.bdf) {
+                                discovered_max = Some(max);
+                                if cap_mhz > max {
+                                    Err((
+                                        ControlStatus::Rejected,
+                                        format!(
+                                            "istenen {cap_mhz} MHz, GPU azami saatini ({max} MHz) aşıyor"
+                                        ),
+                                    ))
+                                } else {
+                                    api.set_locked_clocks_mhz(&gpu.bdf, 0, cap_mhz)
+                                        .map(|()| applied_now = true)
+                                        .map_err(|err| {
+                                            let status = if matches!(err, PowerLimitError::NotSupported) {
+                                                ControlStatus::Unsupported
+                                            } else {
+                                                ControlStatus::Failed
+                                            };
+                                            (status, err.describe())
+                                        })
+                                }
+                            } else {
+                                api.set_locked_clocks_mhz(&gpu.bdf, 0, cap_mhz)
+                                    .map(|()| applied_now = true)
+                                    .map_err(|err| {
+                                        let status = if matches!(err, PowerLimitError::NotSupported) {
+                                            ControlStatus::Unsupported
+                                        } else {
+                                            ControlStatus::Failed
+                                        };
+                                        (status, err.describe())
+                                    })
+                            }
+                        }
+                        Err(PortError::Asleep) => Err((
+                            ControlStatus::Deferred,
+                            "GPU uykuda; uyandığında uygulanacak".to_string(),
+                        )),
+                        Err(PortError::Unavailable(why)) => {
+                            Err((ControlStatus::Failed, why.to_string()))
+                        }
+                    };
+                    if let Some(max) = discovered_max {
+                        self.power.gpu_max_clock_mhz = Some(max);
+                        state.range = Some(ControlRange {
+                            min: i64::from(MIN_GPU_CLOCK_CAP_MHZ),
+                            max: i64::from(max.max(MIN_GPU_CLOCK_CAP_MHZ)),
+                            step: Some(15),
+                            default: None,
+                        });
+                    }
+                    match outcome {
+                        Ok(()) if applied_now => {
+                            self.power.gpu_clock_cap_applied = Some(cap_mhz);
+                            state.selected = Some(ControlValue::from(cap_mhz));
+                            state.applied = Some(ControlValue::from(cap_mhz));
+                            state.finish(
+                                ControlStatus::Applied,
+                                Some("kesin Watt garantisi değildir; çıkışta sıfırlanır".to_string()),
+                            )
+                        }
+                        Ok(()) => state.finish(ControlStatus::FirmwareDefault, None),
+                        Err((status, why)) => state.finish(status, Some(why)),
+                    }
+                }
+            }
+        };
+        self.power.gpu_clock_state = Some(state);
     }
 
     /// Puts the original power limit back on shutdown. A sleeping GPU is not woken for this.
@@ -577,6 +761,13 @@ impl LinuxStandardBackend {
             return;
         }
         let mut left = Vec::new();
+        if self.power.gpu_clock_cap_applied.is_some() {
+            if let Ok((gpu, api)) = self.awake_nvml() {
+                if api.reset_locked_clocks(&gpu.bdf).is_ok() {
+                    self.power.gpu_clock_cap_applied = None;
+                }
+            }
+        }
         if self.power.gpu_power.owns_limit() {
             let problem = restore_problem(self.with_power_port(|ctl, port| ctl.release(port)));
             let controller = &self.power.gpu_power;
@@ -819,17 +1010,13 @@ impl LinuxStandardBackend {
         let mut controls = self.power.states.clone();
         controls.extend(self.power.gpu_power.state().cloned());
         if let Some(gpu) = self.power.selected.as_ref().filter(|_| self.power.is_nvidia()) {
-            controls.push(
+            controls.push(self.power.gpu_clock_state.clone().unwrap_or_else(|| {
                 ControlState::new(control_id::GPU_CLOCK_LIMIT, &gpu.identity(), "MHz", "nvml")
                     .finish(
                         ControlStatus::FirmwareDefault,
-                        Some(
-                            "PowerChord saat sınırı yazmaz; eski bir sürümden kalan kilit \
-                             'powerchord gpu-reset-clocks' ile kaldırılabilir"
-                                .to_string(),
-                        ),
-                    ),
-            );
+                        Some("otomatik (isteğe bağlı saat tavanı kapalı)".to_string()),
+                    )
+            }));
         }
         controls.extend(self.power.cpu_power.states());
         controls.extend(self.charge_limit_state());

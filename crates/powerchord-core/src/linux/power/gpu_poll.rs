@@ -171,6 +171,7 @@ impl LinuxStandardBackend {
     pub(in crate::linux) fn observe_gpu_power(&mut self) {
         if self.power.gpu_poll.due || self.power.gpu_power.decision_due() {
             self.reconcile_gpu_power();
+            self.reconcile_gpu_clock_cap();
         }
     }
 }

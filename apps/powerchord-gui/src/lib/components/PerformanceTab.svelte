@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { gpuLimit, panelRates, panelReading } from "../hardware";
+  import { gpuClockCap, gpuLimit, panelRates, panelReading } from "../hardware";
   import { api } from "../api";
   import type { ChordProfile, CpuEpp } from "../types";
   import {
@@ -19,6 +19,7 @@
     c = $derived(snapshot.capabilities),
     d = $derived(snapshot.device);
   const limit = $derived(gpuLimit(snapshot));
+  const clock = $derived(gpuClockCap(snapshot));
   const rates = $derived(panelRates(snapshot));
   const count = $derived(Object.keys(rates).length);
   const patch = (fields: Partial<ChordProfile>) =>
@@ -68,6 +69,33 @@
             <button disabled={locked} onclick={() => write(() => api.setDgpuTgpLimit(0))}>
               Varsayılana dön
             </button>
+          {/if}
+        </div>
+      {/if}
+      {#if clock.supported}
+        <div class="clock-cap">
+          <ToggleSwitch
+            label="GPU saat tavanı (MHz)"
+            checked={clock.enabled}
+            disabled={locked}
+            onchange={(on) =>
+              patch({ dgpu_clock_cap_mhz: on ? Math.min(2100, clock.max) : null })}
+          />
+          {#if clock.enabled}
+            <RangeSlider
+              watts
+              unit=" MHz"
+              step={15}
+              label="Maksimum GPU saati"
+              min={clock.min}
+              max={clock.max}
+              value={clock.value}
+              disabled={locked}
+              onchange={(v) => patch({ dgpu_clock_cap_mhz: v })}
+            />
+            <small title={clock.reason ?? undefined}>
+              Saat tavanı kesin Watt garantisi değildir; çıkışta otomatik sıfırlanır.
+            </small>
           {/if}
         </div>
       {/if}
@@ -159,6 +187,11 @@
   .power {
     border-block: 1px solid var(--line);
     padding: 14px 0 10px;
+  }
+  .clock-cap {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
   }
   .settings .box {
     padding-top: 4px;

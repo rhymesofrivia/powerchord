@@ -170,6 +170,10 @@ pub struct ChordProfile {
     /// and are never applied to other hardware on their own.
     #[serde(default)]
     pub dgpu_tgp_user_set: bool,
+    /// Optional explicit GPU graphics clock cap in MHz (`nvmlDeviceSetGpuLockedClocks(0, cap)`).
+    /// `None` leaves GPU clocks automatic. Not a Watt guarantee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dgpu_clock_cap_mhz: Option<u32>,
     pub display_refresh_hz: u16,
     #[serde(default)]
     pub brightness_pct: Option<u8>,
@@ -192,6 +196,7 @@ impl ChordProfile {
                 dgpu_policy: DgpuPolicy::Sleep,
                 dgpu_tgp_limit_w: 45,
                 dgpu_tgp_user_set: false,
+                dgpu_clock_cap_mhz: None,
                 display_refresh_hz: 60,
                 brightness_pct: None,
                 deep_power_save: true,
@@ -208,6 +213,7 @@ impl ChordProfile {
                 dgpu_policy: DgpuPolicy::OnDemand,
                 dgpu_tgp_limit_w: 70,
                 dgpu_tgp_user_set: false,
+                dgpu_clock_cap_mhz: None,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,
@@ -224,6 +230,7 @@ impl ChordProfile {
                 dgpu_policy: DgpuPolicy::Active,
                 dgpu_tgp_limit_w: 140,
                 dgpu_tgp_user_set: false,
+                dgpu_clock_cap_mhz: None,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,
@@ -240,6 +247,7 @@ impl ChordProfile {
                 dgpu_policy: DgpuPolicy::Active,
                 dgpu_tgp_limit_w: 90,
                 dgpu_tgp_user_set: false,
+                dgpu_clock_cap_mhz: None,
                 display_refresh_hz: 165,
                 brightness_pct: None,
                 deep_power_save: false,

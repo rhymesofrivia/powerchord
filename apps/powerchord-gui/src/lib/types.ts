@@ -57,6 +57,7 @@ export interface ChordProfile {
   dgpu_policy: DgpuPolicy;
   dgpu_tgp_limit_w: number;
   dgpu_tgp_user_set?: boolean;
+  dgpu_clock_cap_mhz?: number | null;
   display_refresh_hz: number;
   brightness_pct: number | null;
   deep_power_save: boolean;
@@ -223,6 +224,7 @@ interface ControlReport {
     applied?: number | string | null;
     requested: number | string | null;
     unit: string;
+    range?: { min: number; max: number; step?: number | null; default?: number | null } | null;
   }[];
   battery: {
     pct: number | null;
