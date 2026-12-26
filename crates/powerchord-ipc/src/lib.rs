@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
@@ -101,12 +102,14 @@ fn current_uid() -> u32 {
 }
 
 fn user_runtime_socket_path() -> PathBuf {
-    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !runtime_dir.is_empty() {
-            return PathBuf::from(runtime_dir).join("powerchord.sock");
-        }
+    user_socket_path_in(std::env::var_os("XDG_RUNTIME_DIR"), current_uid())
+}
+
+fn user_socket_path_in(runtime_dir: Option<OsString>, uid: u32) -> PathBuf {
+    match runtime_dir {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("powerchord.sock"),
+        _ => PathBuf::from(format!("/tmp/powerchord-{uid}.sock")),
     }
-    PathBuf::from(format!("/tmp/powerchord-{}.sock", current_uid()))
 }
 
 /// Resolves the socket path used by `powerchordd` when binding:
@@ -233,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn socket_path_respects_env_override_and_fallback() {
+    fn socket_path_respects_env_override() {
         // Test helper using pure inputs to avoid process-wide env races across threads.
         let prev = std::env::var_os("POWERCHORD_SOCKET");
         std::env::set_var("POWERCHORD_SOCKET", "/tmp/custom-powerchord-test.sock");
@@ -249,7 +252,20 @@ mod tests {
             Some(v) => std::env::set_var("POWERCHORD_SOCKET", v),
             None => std::env::remove_var("POWERCHORD_SOCKET"),
         }
-        let fallback = user_runtime_socket_path();
-        assert!(fallback.to_string_lossy().ends_with("powerchord.sock"));
+    }
+
+    #[test]
+    fn user_socket_path_works_with_and_without_a_runtime_dir() {
+        assert_eq!(
+            user_socket_path_in(Some("/run/user/1000".into()), 1000),
+            PathBuf::from("/run/user/1000/powerchord.sock")
+        );
+        // Containers, CI and non-logind sessions leave the variable unset or empty.
+        for runtime_dir in [None, Some(OsString::new())] {
+            assert_eq!(
+                user_socket_path_in(runtime_dir, 1234),
+                PathBuf::from("/tmp/powerchord-1234.sock")
+            );
+        }
     }
 }

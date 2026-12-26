@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Builds and tests with the simulator and temporary sysfs trees. Containers have no laptop
+  # hardware, so a green run says nothing about physical controls.
+  verify:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch Linux
+            image: archlinux:base-devel
+            install: >-
+              pacman -Syu --noconfirm --needed git rust npm nodejs python shellcheck
+              webkit2gtk-4.1 libayatana-appindicator
+          - name: Debian 13
+            image: debian:trixie
+            install: >-
+              apt-get update && apt-get install -y --no-install-recommends
+              build-essential ca-certificates curl git nodejs npm pkg-config python3 shellcheck
+              libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+            rustup: true
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            install: >-
+              apt-get update && apt-get install -y --no-install-recommends
+              build-essential ca-certificates curl git nodejs npm pkg-config python3 shellcheck
+              libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+            rustup: true
+          - name: Fedora
+            image: fedora:latest
+            install: >-
+              dnf install -y cargo clippy curl gcc gcc-c++ git nodejs npm python3 rust ShellCheck
+              util-linux libappindicator-gtk3-devel librsvg2-devel 'pkgconfig(webkit2gtk-4.1)'
+          # The image and the rolling repository are not always the same snapshot. `dup` aligns them.
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed:latest
+            install: >-
+              zypper --non-interactive dup --no-recommends &&
+              zypper --non-interactive install --no-recommends cargo gcc gcc-c++ git gzip
+              nodejs-default npm-default python3 rust ShellCheck tar util-linux
+              libayatana-appindicator3-devel librsvg-devel 'pkgconfig(webkit2gtk-4.1)'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Permission checks behave differently for root, so test as a regular user.
+      - name: Create an unprivileged user
+        run: |
+          useradd --create-home builder
+          chown -R builder .
+      - name: Install Rust with rustup
+        if: matrix.rustup
+        run: >-
+          runuser -u builder -- bash -c 'curl --proto "=https" --tlsv1.2 -fsS
+          https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy'
+      - name: Verify
+        run: |
+          runuser -u builder -- bash -ec '
+            export HOME=/home/builder PATH="/home/builder/.cargo/bin:$PATH"
+            rustc --version; node --version
+            npm --prefix apps/powerchord-gui ci
+            ./scripts/verify.sh
+          '

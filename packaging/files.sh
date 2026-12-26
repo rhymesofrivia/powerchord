@@ -1,4 +1,5 @@
 # Shared manifest. Callback arguments are mode, repository source and absolute destination.
+# shellcheck shell=bash
 powerchord_files() {
   local action=$1 binary size
   for binary in powerchordd powerchord powerchord-gui; do
