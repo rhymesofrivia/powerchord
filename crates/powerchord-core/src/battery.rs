@@ -632,4 +632,16 @@ mod tests {
         assert_eq!(fault::write_count(), 0);
         assert_eq!(read_trimmed(&a).as_deref(), Some(""));
     }
+
+    #[test]
+    fn scope_unknown_battery_is_included_while_device_scope_is_excluded() {
+        let t = TempTree::new("bat-scope");
+        let unknown = battery(&t, "BAT0", "8", "10", "Discharging");
+        write_file(&unknown.join("scope"), "Unknown");
+        let headset = battery(&t, "headset_battery", "1", "1", "Discharging");
+        write_file(&headset.join("scope"), "Device");
+        let s = read_battery_summary(&t.sys);
+        assert_eq!(s.units.len(), 1);
+        assert_eq!(s.units[0].name, "BAT0");
+    }
 }

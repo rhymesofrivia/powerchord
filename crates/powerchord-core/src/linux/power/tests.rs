@@ -26,6 +26,8 @@ struct DriverState {
     suspend_after_reads: Option<u32>,
     /// Runtime status files that must read `active` whenever the driver is touched.
     sysfs: PathBuf,
+    telemetry_processes: Vec<(u32, u32)>,
+    telemetry_gpu_usage_pct: Option<f32>,
 }
 
 #[derive(Clone, Default)]
@@ -100,8 +102,14 @@ impl FakeNvml {
 impl NvmlApi for FakeNvml {
     fn query_telemetry(&self, bdf: &str) -> Option<NvmlTelemetry> {
         self.touch(bdf);
-        self.0 .0.lock().unwrap().polls += 1;
-        Some(NvmlTelemetry { temp_c: Some(41.0), ..NvmlTelemetry::default() })
+        let mut s = self.0 .0.lock().unwrap();
+        s.polls += 1;
+        Some(NvmlTelemetry {
+            temp_c: Some(41.0),
+            gpu_usage_pct: s.telemetry_gpu_usage_pct,
+            processes: s.telemetry_processes.clone(),
+            ..NvmlTelemetry::default()
+        })
     }
     fn uuid(&self, bdf: &str) -> Option<String> {
         self.touch(bdf);
@@ -803,11 +811,13 @@ fn idle_gpu_is_polled_less_often_unless_something_needs_it() {
     assert!(polls(&driver) - start <= 5, "{} polls", polls(&driver) - start);
     assert_eq!(b.snapshot().telemetry.gpu_temp_c, 41.0, "last sample stays visible");
 
-    // A client appears: every tick again.
+    // A client appears with real VRAM activity: every tick again.
     let fd = t.proc.join("4000001/fd");
     fs::create_dir_all(&fd).unwrap();
     write_file(&t.proc.join("4000001/comm"), "game");
     std::os::unix::fs::symlink("/dev/nvidia0", fd.join("3")).unwrap();
+    driver.0.lock().unwrap().telemetry_processes = vec![(4000001, 256)];
+    b.tick();
     b.tick();
     let start = polls(&driver);
     for _ in 0..10 {
@@ -816,6 +826,7 @@ fn idle_gpu_is_polled_less_often_unless_something_needs_it() {
     assert_eq!(polls(&driver) - start, 10);
 
     // No client, but a custom fan curve depends on the temperature.
+    driver.0.lock().unwrap().telemetry_processes.clear();
     fs::remove_dir_all(t.proc.join("4000001")).unwrap();
     add_fan_interface(&t, &mut b);
     b.config.active_profile_mut().fan_mode = FanMode::Custom;
@@ -834,6 +845,63 @@ fn idle_gpu_is_polled_less_often_unless_something_needs_it() {
     let start = polls(&driver);
     b.tick();
     assert_eq!(polls(&driver) - start, 1);
+}
+
+#[test]
+fn idle_fd_only_process_backs_off_while_active_gpu_workloads_poll() {
+    let polls = |driver: &FakeDriver| driver.0.lock().unwrap().polls;
+    let (t, _) = nvidia_tree("e2e-fd-only", "active");
+    let driver = FakeDriver::default().with_gpu(&t, GPU, 35, 80, 80);
+    let mut b = backend(&t, &driver, None, false);
+
+    // Let initial poll settle into backoff.
+    for _ in 0..5 {
+        b.tick();
+    }
+
+    // Idle 0 MB fd-only client (like discord-phoenix) holding /dev/nvidia0.
+    let fd = t.proc.join("4000099/fd");
+    fs::create_dir_all(&fd).unwrap();
+    write_file(&t.proc.join("4000099/comm"), "discord-phoenix");
+    std::os::unix::fs::symlink("/dev/nvidia0", fd.join("3")).unwrap();
+    let start = polls(&driver);
+    for _ in 0..60 {
+        b.tick();
+    }
+    // At most one immediate check when it appears (on the tick after discovery), then backoff.
+    assert!(
+        polls(&driver) - start <= 6,
+        "idle fd-only process polled {} times in 60 ticks",
+        polls(&driver) - start
+    );
+    assert!(
+        b.snapshot().telemetry.dgpu_processes.iter().any(|p| p.pid == 4000099 && p.releasable),
+        "idle fd-only process remains visible and releasable"
+    );
+
+    // Process appears in NVML running list (even with 0 reported VRAM): resumes 1 Hz polling
+    // on the next scheduled poll (at most BACKOFF_TICKS.last() = 60 ticks away).
+    driver.0.lock().unwrap().telemetry_processes = vec![(4000099, 0)];
+    let start = polls(&driver);
+    for _ in 0..65 {
+        b.tick();
+    }
+    assert!(polls(&driver) - start >= 2, "NVML-reported process did not resume 1 Hz polling");
+    let start = polls(&driver);
+    for _ in 0..10 {
+        b.tick();
+    }
+    assert_eq!(polls(&driver) - start, 10);
+
+    // High GPU utilization alone also keeps 1 Hz polling.
+    driver.0.lock().unwrap().telemetry_processes.clear();
+    driver.0.lock().unwrap().telemetry_gpu_usage_pct = Some(15.0);
+    b.tick();
+    let start = polls(&driver);
+    for _ in 0..10 {
+        b.tick();
+    }
+    assert_eq!(polls(&driver) - start, 10);
 }
 
 /// Time passes while awake.

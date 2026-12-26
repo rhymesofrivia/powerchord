@@ -3,10 +3,14 @@
 //! Every driver query restarts the autosuspend timer, so asking once a second would by itself
 //! keep an unused GPU awake for good. Without a reason to look, the pause grows step by step.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// Ticks (about seconds) between looks at a GPU nobody seems to use.
 const BACKOFF_TICKS: [u32; 3] = [15, 30, 60];
+/// Minimum GPU utilization percent counted as active use.
+const ACTIVE_GPU_USAGE_PCT: f32 = 1.0;
 
 #[derive(Default)]
 pub(super) struct GpuPoll {
@@ -17,6 +21,8 @@ pub(super) struct GpuPoll {
     sample: Option<NvmlTelemetry>,
     /// When it was taken.
     sampled_at: Duration,
+    /// Releasable client PIDs already checked by an NVML query in the current awake period.
+    checked_pids: BTreeSet<u32>,
 }
 
 impl GpuPoll {
@@ -40,20 +46,31 @@ impl GpuPoll {
 }
 
 impl LinuxStandardBackend {
-    /// Whether the GPU stays awake regardless of us: policy, an attached screen or a client.
-    /// Desktop components keep device files open without using the GPU, so they do not count.
+    /// Whether the GPU stays awake regardless of us: policy, an attached screen or a client
+    /// showing real activity. Desktop components and idle 0 MB fd-only apps do not count.
     pub(super) fn gpu_is_needed(&self) -> bool {
-        self.config.active_profile().dgpu_policy == DgpuPolicy::Active
+        if self.config.active_profile().dgpu_policy == DgpuPolicy::Active
             || self
                 .power
                 .selected
                 .as_ref()
                 .is_some_and(|g| g.connectors.iter().any(|c| c.connected))
-            || self
-                .telemetry
-                .dgpu_processes
-                .iter()
-                .any(|p| p.releasable && !p.name.starts_with("nvidia-"))
+        {
+            return true;
+        }
+        let sample = self.power.gpu_poll.sample.as_ref();
+        if sample.and_then(|s| s.gpu_usage_pct).is_some_and(|u| u >= ACTIVE_GPU_USAGE_PCT) {
+            return true;
+        }
+        self.telemetry
+            .dgpu_processes
+            .iter()
+            .filter(|p| p.releasable && !p.name.starts_with("nvidia-"))
+            .any(|p| {
+                p.vram_mb > 0
+                    || !self.power.gpu_poll.checked_pids.contains(&p.pid)
+                    || sample.is_some_and(|s| s.processes.iter().any(|(pid, _)| *pid == p.pid))
+            })
     }
 
     /// Whether a fan curve is to be followed. One that cannot be written needs no temperature. An
@@ -75,9 +92,16 @@ impl LinuxStandardBackend {
                 Ok((gpu, api)) => api.query_telemetry(&gpu.bdf),
                 Err(_) => None,
             };
+            self.power.gpu_poll.checked_pids = self
+                .scan_proc_nvidia_processes()
+                .into_iter()
+                .filter(|p| p.releasable && !p.name.starts_with("nvidia-"))
+                .map(|p| p.pid)
+                .collect();
         } else if let Some(sample) = &mut self.power.gpu_poll.sample {
             let proc_root = &self.proc_root;
             sample.processes.retain(|(pid, _)| proc_root.join(pid.to_string()).exists());
+            self.power.gpu_poll.checked_pids.retain(|pid| proc_root.join(pid.to_string()).exists());
         }
         self.power.gpu_poll.sample.clone()
     }

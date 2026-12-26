@@ -169,6 +169,9 @@ pub struct LinuxStandardBackend {
     nvml_loader: NvmlLoader,
     nvml_load_attempted: bool,
     prev_cpu_stat: Option<CpuStatTotals>,
+    prev_llm_cpu_ticks: BTreeMap<u32, u64>,
+    last_cpu_total_delta: u64,
+    llm_cpu_usage_pct: f32,
     clock: Box<dyn Clock>,
     resume: ResumeDetector,
     sensor_tracker: SensorTracker,
@@ -352,6 +355,9 @@ impl LinuxStandardBackend {
             nvml_loader,
             nvml_load_attempted: false,
             prev_cpu_stat: None,
+            prev_llm_cpu_ticks: BTreeMap::new(),
+            last_cpu_total_delta: 0,
+            llm_cpu_usage_pct: 0.0,
             resume: ResumeDetector::new(clock.as_ref()),
             clock,
             sensor_tracker: SensorTracker::new(),
@@ -429,6 +435,40 @@ impl LinuxStandardBackend {
             .join(bdf)
             .join("power/runtime_status");
         read_trimmed(&path)
+    }
+
+    fn sample_llm_cpu_pct(&mut self) -> f32 {
+        let Ok(entries) = fs::read_dir(&self.proc_root) else {
+            self.prev_llm_cpu_ticks.clear();
+            return 0.0;
+        };
+        let mut next_ticks = BTreeMap::new();
+        let mut llm_delta: u64 = 0;
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Some(comm) = read_trimmed(&entry.path().join("comm")) else {
+                continue;
+            };
+            let lower = comm.to_ascii_lowercase();
+            if !LLM_PROCESS_NAMES.iter().any(|p| lower == *p || lower.starts_with(p)) {
+                continue;
+            }
+            let Some(ticks) = read_proc_cpu_ticks(&entry.path().join("stat")) else {
+                continue;
+            };
+            if let Some(&prev) = self.prev_llm_cpu_ticks.get(&pid) {
+                llm_delta = llm_delta.saturating_add(ticks.saturating_sub(prev));
+            }
+            next_ticks.insert(pid, ticks);
+        }
+        self.prev_llm_cpu_ticks = next_ticks;
+        if self.last_cpu_total_delta == 0 {
+            0.0
+        } else {
+            ((llm_delta as f32 / self.last_cpu_total_delta as f32) * 100.0).clamp(0.0, 100.0)
+        }
     }
 
     fn scan_proc_nvidia_processes(&self) -> Vec<DgpuProcess> {
@@ -777,7 +817,7 @@ impl LinuxStandardBackend {
                     .any(|m| lower == *m || lower.starts_with(m))
                     && p.vram_mb >= 256
             });
-            if llm_vram_active || inference_child || self.telemetry.cpu_usage_pct >= 45.0 {
+            if llm_vram_active || inference_child || self.llm_cpu_usage_pct >= 45.0 {
                 found.push(DetectedWorkload::LocalLlm);
             }
         }
@@ -876,22 +916,25 @@ impl LinuxStandardBackend {
         // Taken before the first read, so that a slow read counts towards the age.
         self.sampled_at = self.clock.boottime();
         let current_cpu = read_cpu_stat(&self.proc_root);
-        let cpu_usage_pct = match (self.prev_cpu_stat, current_cpu) {
+        let (cpu_usage_pct, d_total) = match (self.prev_cpu_stat, current_cpu) {
             (Some(prev), Some(curr)) => {
                 let d_total = curr.total.saturating_sub(prev.total);
                 let d_idle = curr.idle.saturating_sub(prev.idle);
-                if d_total > 0 {
+                let pct = if d_total > 0 {
                     (((d_total.saturating_sub(d_idle)) as f32 / d_total as f32) * 100.0)
                         .clamp(0.0, 100.0)
                 } else {
                     self.telemetry.cpu_usage_pct
-                }
+                };
+                (pct, d_total)
             }
-            _ => 0.0,
+            _ => (0.0, 0),
         };
         if current_cpu.is_some() {
             self.prev_cpu_stat = current_cpu;
         }
+        self.last_cpu_total_delta = d_total;
+        self.llm_cpu_usage_pct = self.sample_llm_cpu_pct();
 
         self.refresh_battery();
         self.refresh_gpu_facts();
@@ -1121,6 +1164,15 @@ fn read_cpu_model(proc_root: &Path) -> Option<String> {
         }
     }
     None
+}
+
+fn read_proc_cpu_ticks(stat_path: &Path) -> Option<u64> {
+    let content = fs::read_to_string(stat_path).ok()?;
+    let after_comm = content.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_whitespace();
+    let utime: u64 = fields.nth(11)?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
 }
 
 fn read_cpu_stat(proc_root: &Path) -> Option<CpuStatTotals> {
@@ -1989,6 +2041,54 @@ mod tests {
         }
         assert_eq!(backend.detected_workload_kind, DetectedWorkload::None);
         assert!(!backend.manual_override);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn idle_ollama_with_unrelated_high_cpu_does_not_trigger_max_llm() {
+        let (base, sysfs, procfs) = make_temp_roots("idle-ollama-high-cpu");
+        let ac = sysfs.join("class/power_supply/ACAD");
+        write_file(&ac.join("type"), "Mains\n");
+        write_file(&ac.join("online"), "1\n");
+
+        let ollama_dir = procfs.join("5001");
+        write_file(&ollama_dir.join("comm"), "ollama\n");
+        // utime (field 14) + stime (field 15) stay at 10 + 5 = 15.
+        write_file(
+            &ollama_dir.join("stat"),
+            "5001 (ollama serve) S 1 1 1 0 -1 0 0 0 0 0 10 5 0 0 20 0 1 0 1\n",
+        );
+        write_file(&procfs.join("stat"), "cpu  100 0 0 100 0 0 0 0 0 0\n");
+
+        let mut backend =
+            LinuxStandardBackend::with_roots(sysfs.clone(), procfs.clone(), None, true, false);
+        backend.set_chord(ChordId::Medium).unwrap();
+
+        // System CPU jumps to 90% busy, while idle ollama ticks stay flat.
+        for step in 1..=5u64 {
+            let busy = 100 + step * 90;
+            let idle = 100 + step * 10;
+            write_file(&procfs.join("stat"), &format!("cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\n"));
+            backend.tick();
+        }
+        assert!(backend.snapshot().telemetry.cpu_usage_pct >= 80.0);
+        assert_eq!(backend.snapshot().active_chord, ChordId::Medium);
+
+        // Now ollama itself consumes >=45% of total system CPU ticks -> triggers MaxLlm after 2 ticks.
+        let mut llm_ticks = 10u64;
+        for step in 6..=7u64 {
+            let busy = 100 + step * 90;
+            let idle = 100 + step * 10;
+            llm_ticks += 60; // 60 / 100 = 60% of total delta
+            write_file(&procfs.join("stat"), &format!("cpu  {busy} 0 0 {idle} 0 0 0 0 0 0\n"));
+            write_file(
+                &ollama_dir.join("stat"),
+                &format!("5001 (ollama serve) S 1 1 1 0 -1 0 0 0 0 0 {llm_ticks} 5 0 0 20 0 1 0 1\n"),
+            );
+            backend.tick();
+        }
+        assert_eq!(backend.snapshot().active_chord, ChordId::MaxLlm);
 
         let _ = fs::remove_dir_all(&base);
     }
