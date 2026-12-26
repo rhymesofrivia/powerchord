@@ -512,7 +512,7 @@ impl GpuPowerController {
             .map(|o| o.in_force())
             .or(limits.current.filter(|_| status == ControlStatus::Applied))
             .map(|uw| ControlValue::Number(nearest_mw(uw)));
-        state.observed = limits.current.map(|uw| ControlValue::Number(nearest_mw(uw)));
+        state.observed = limits.current.or(limits.enforced).map(|uw| ControlValue::Number(nearest_mw(uw)));
         let problem = matches!(
             status,
             ControlStatus::Rejected
@@ -1576,5 +1576,19 @@ pub(crate) mod tests {
         c.reconcile(&port, chosen(50), false);
         assert_eq!(status(&c), ControlStatus::Unsupported);
         assert!(!c.decision_due());
+    }
+
+    #[test]
+    fn enforced_limit_is_reported_as_observed_when_current_is_unavailable() {
+        let (port, mut c) = (FakePort::new(5, 140, 80), controller());
+        port.update(|l| {
+            l.current_mw = None;
+            l.enforced_mw = Some(115_000);
+        });
+        c.reconcile(&port, chosen(100), false);
+        let state = c.state().unwrap();
+        assert_eq!(state.status, ControlStatus::Unsupported);
+        assert!(!c.has_control());
+        assert_eq!(state.observed, Some(ControlValue::Number(115_000)));
     }
 }

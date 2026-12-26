@@ -5,6 +5,7 @@
   import {
     profiles,
     priorities,
+    power,
     gpuName,
     type SettingsProps,
   } from "../display";
@@ -50,11 +51,19 @@
           />
         {/key}
       {:else}
-        <b>{gpuName(d.dgpu_model)} güç sınırı</b>
+        <div class="between">
+          <b>{gpuName(d.dgpu_model)} güç sınırı</b>
+          <b>
+            {power(snapshot.telemetry)}{#if limit.observed !== null}
+              <span class="muted"> / {limit.observed} W</span>{/if}
+          </b>
+        </div>
       {/if}
       {#if !snapshot.is_mock}
         <div class="between">
-          <small title={limit.reason ?? undefined}>{limit.note}</small>
+          <small title={limit.reason ?? undefined}>
+            {limit.slider ? power(snapshot.telemetry) + (limit.note ? " · " + limit.note : "") : limit.note}
+          </small>
           {#if limit.requested}
             <button disabled={locked} onclick={() => write(() => api.setDgpuTgpLimit(0))}>
               Varsayılana dön

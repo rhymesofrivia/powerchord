@@ -46,7 +46,8 @@ export function gpuLimit(s: SystemSnapshot) {
   const p = s.config.profiles[s.active_chord];
   const state = s.controls?.controls.find(c => c.id === "gpu-power-limit");
   const watts = (v: unknown) =>
-    state?.unit === "mW" && typeof v === "number" && v > 0 ? v / 1000 : null;
+    state?.unit === "mW" && typeof v === "number" && v > 0
+      ? Math.round((v / 1000) * 10) / 10 : null;
   const requested = profileWatts(s, p);
   const applied = s.is_mock ? requested : watts(state?.applied);
   const observed = s.is_mock ? requested : watts(state?.observed);

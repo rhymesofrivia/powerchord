@@ -92,3 +92,14 @@ test("separate requested, applied, and observed GPU power values", () => {
   assert.equal(limit.observed, 65);
   assert.equal(limit.note, "Hedef 75 W · Uygulanan 70 W · Okunan 65 W · Hedefle eşleşmiyor");
 });
+
+test("unsupported mobile GPU formats enforced ceiling cleanly", () => {
+  const s = snapshot();
+  Object.assign(s.controls.controls[0], {
+    status: "unsupported", requested: null, applied: null, observed: 130770,
+  });
+  const limit = gpuLimit(s);
+  assert.equal(limit.slider, null);
+  assert.equal(limit.observed, 130.8);
+  assert.equal(limit.note, "Okunan 130.8 W · Güç sınırı ayarlanamıyor");
+});
