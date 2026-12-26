@@ -27,3 +27,21 @@ export function rememberFinish(value: Finish) {
     // The in-memory selection still works for the rest of this session.
   }
 }
+
+const localKey = "powerchord.readOnlyAppearance";
+export function readLocalAppearance(): Appearance | undefined {
+  try {
+    const saved = localStorage.getItem(localKey);
+    return appearances.find(({ id }) => id === saved)?.id;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rememberLocalAppearance(value: Appearance) {
+  try {
+    localStorage.setItem(localKey, value);
+  } catch {
+    // The in-memory preference still applies when storage is unavailable.
+  }
+}

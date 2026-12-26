@@ -14,6 +14,7 @@ if [[ $EUID != 0 ]]; then
   done
 fi
 npm --prefix apps/powerchord-gui run check
+npm --prefix apps/powerchord-gui test
 npm --prefix apps/powerchord-gui run build
 cargo test --locked --workspace
 cargo clippy --locked --workspace -- -D warnings

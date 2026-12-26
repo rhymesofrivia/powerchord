@@ -13,17 +13,6 @@ export const gpuName = (name: string) =>
   name.replace("GeForce ", "").replace(" Laptop GPU", "");
 export const power = (t: TelemetrySnapshot) =>
   (t.dgpu_power_state === "d3-cold" ? 0 : t.dgpu_power_w).toFixed(1) + " W";
-export const remaining = (t: TelemetrySnapshot) =>
-  t.on_ac_power
-    ? "Fişte"
-    : [
-        t.battery_power_w.toFixed(1) + " W",
-        t.estimated_hours_remaining === null
-          ? ""
-          : "~" + t.estimated_hours_remaining.toFixed(1) + " sa",
-      ]
-        .filter(Boolean)
-        .join(" · ");
 export interface SettingsProps {
   snapshot: SystemSnapshot;
   locked: boolean;

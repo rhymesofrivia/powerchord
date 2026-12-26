@@ -56,7 +56,14 @@ case $command in
     [[ -e $dir/active ]] && { echo active; exit 0; }
     echo inactive; exit 3
     ;;
-  stop) rm -f "$dir/active" ;;
+  stop)
+    # A desktop D-Bus request can immediately reactivate an unmasked service.
+    if [[ -e $dir/dbus-activation && ! -e $dir/masked && -e $dir/active ]]; then
+      echo "Job for $unit canceled." >&2
+      exit 1
+    fi
+    rm -f "$dir/active"
+    ;;
   start | restart)
     [[ -e $dir/masked ]] && exit 1
     installed || exit 5
@@ -154,6 +161,15 @@ begin() {
   version 1
   unit "$PPD" installed enabled active
 }
+
+begin dbus-activation-during-stop
+rm "$FAKE/$PPD/enabled"
+touch "$FAKE/$PPD/dbus-activation"
+run_install || fail "D-Bus reactivated the power profiles daemon"
+expect "$PPD" "installed masked"
+run_uninstall || fail "uninstall after D-Bus activation"
+expect "$PPD" "installed active"
+expect_clean
 
 begin install-and-uninstall
 unit "$TLP" installed

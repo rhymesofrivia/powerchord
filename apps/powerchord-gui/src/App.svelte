@@ -1,13 +1,16 @@
 <script lang="ts">
   import {
     readFinish,
+    readLocalAppearance,
+    rememberLocalAppearance,
     rememberFinish,
     type Appearance,
   } from "./lib/appearance";
   import { onMount, tick } from "svelte";
   import { api } from "./lib/api";
   import type { GuiStateResponse, SystemSnapshot, ChordId } from "./lib/types";
-  import { profiles, gpuName, power, remaining } from "./lib/display";
+  import { batteryInfo, profileWatts, temperature } from "./lib/hardware";
+  import { profiles, gpuName, power } from "./lib/display";
   import Icon from "./lib/components/Icon.svelte";
   import OverviewTab from "./lib/components/OverviewTab.svelte";
   import PerformanceTab from "./lib/components/PerformanceTab.svelte";
@@ -27,18 +30,27 @@
   let busy = $state(false),
     offline = $state(false),
     error = $state(false);
-  let history = $state.raw<{ cpu: number; gpu: number | null }[]>([]);
+  let history = $state.raw<{ cpu: number | null; gpu: number | null }[]>([]);
   let revision = 0,
     reading = false;
   let finish = $state(readFinish());
+  let localAppearance = $state(readLocalAppearance());
+  const battery = $derived(snapshot && batteryInfo(snapshot));
   const appearance = $derived(
+    snapshot?.read_only && localAppearance ? localAppearance :
     snapshot?.config.theme === "nitro-clean" ? finish : snapshot?.config.theme,
   );
   $effect(() => {
     if (appearance) document.documentElement.dataset.theme = appearance;
   });
   function chooseAppearance(value: Appearance) {
-    if (!snapshot || locked || value === appearance) return;
+    if (!snapshot || value === appearance) return;
+    if (snapshot.read_only) {
+      localAppearance = value;
+      rememberLocalAppearance(value);
+      return;
+    }
+    if (locked) return;
     const theme = value === "graphite" ? "nitro-clean" : value;
     const selectFinish = () => {
       if (value === "graphite" || value === "nitro-clean") {
@@ -73,8 +85,8 @@
       history = [
         ...history.slice(-59),
         {
-          cpu: sample.cpu_temp_c,
-          gpu: sample.dgpu_power_state === "d3-cold" ? null : sample.gpu_temp_c,
+          cpu: temperature(sample, "cpu"),
+          gpu: temperature(sample, "gpu"),
         },
       ];
     } catch {
@@ -183,6 +195,8 @@
       <div role="group" aria-label="Güç profili">
         <h2>Güç profili</h2>
         {#each modes as id}
+          {const profile = $derived(snapshot.config.profiles[id])}
+          {const watts = $derived(profileWatts(snapshot, profile))}
           <button
             class="profile flex"
             disabled={locked}
@@ -195,9 +209,7 @@
             <Icon name={id === "max-llm" ? "llm" : id} size={22} />
             <span>
               {profiles[id]}<small>
-                {#if snapshot.capabilities.has_dgpu && snapshot.capabilities.has_dgpu_tgp_control}{snapshot
-                    .config.profiles[id].dgpu_tgp_limit_w} W{" · "}{/if}{snapshot
-                  .config.profiles[id].display_refresh_hz} Hz
+                Hedef {#if watts}{watts} W · {/if}{profile.display_refresh_hz} Hz
               </small>
             </span>
           </button>
@@ -211,16 +223,14 @@
         >
           <span class="between">
             <span class="flex"><Icon name="battery" />Pil</span><b>
-              %{Math.round(t.battery_pct)}
+              {battery?.pct}
             </b>
           </span>
           <span class="charge">
-            <span style:width={t.battery_pct + "%"}></span>
+            <span style:width={(battery?.pct === "—" ? 0 : t.battery_pct) + "%"}></span>
           </span>
           <span class="between">
-            <small>{t.on_ac_power ? "Güç kaynağı" : "Pilde"}</small>{remaining(
-              t,
-            )}
+            <small>{battery?.ac === false ? "Pilde" : "Güç kaynağı"}</small>{battery?.remaining}
           </span>
         </button>
         {#if snapshot.capabilities.has_dgpu}

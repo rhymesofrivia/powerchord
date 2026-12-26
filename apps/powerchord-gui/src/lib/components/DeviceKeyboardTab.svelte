@@ -107,7 +107,7 @@
         {#each appearances as theme}
           <button
             class="flex"
-            disabled={locked}
+            disabled={locked && !snapshot.read_only}
             aria-pressed={appearance === theme.id}
             onclick={() => chooseAppearance(theme.id)}
           >

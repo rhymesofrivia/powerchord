@@ -5,6 +5,7 @@
     title: string;
     curve: FanCurve;
     currentTemp: number | null;
+    asleep?: boolean;
     accentColor?: string;
     disabled?: boolean;
     onchange: (next: FanCurve) => Promise<void>;
@@ -14,6 +15,7 @@
     title,
     curve,
     currentTemp,
+    asleep = false,
     accentColor = "var(--accent)",
     disabled = false,
     onchange,
@@ -198,7 +200,7 @@
 <div>
   <div class="between">
     <b>{title}</b><span class="muted">
-      {currentTemp === null ? "Uykuda" : Math.round(currentTemp) + "°C"} · Histerezis
+      {asleep ? "Uykuda" : currentTemp === null ? "—" : Math.round(currentTemp) + "°C"} · Histerezis
       {curve.hysteresis_c}°C
     </span>
   </div>

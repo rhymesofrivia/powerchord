@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { batteryInfo } from "../hardware";
   import { api } from "../api";
   import { gpuName, power, type SettingsProps } from "../display";
   import ToggleSwitch from "./ToggleSwitch.svelte";
   import Segments from "./Segments.svelte";
   let { snapshot, locked, write }: SettingsProps = $props();
+  const battery = $derived(batteryInfo(snapshot));
   const t = $derived(snapshot.telemetry),
     auto = $derived(snapshot.config.automation),
     sim = $derived(snapshot.sim),
@@ -28,12 +30,21 @@
       <h2>Pil ve otomasyon</h2>
       {#if c.has_battery_charge_limit}
         <ToggleSwitch
-          label="%80 pil koruma sınırı"
-          checked={snapshot.config.battery_charge_limit_80}
+          label={battery.label}
+          hint={battery.enabled === null ? "Mevcut sınır okunamadı" : undefined}
+          checked={battery.enabled ?? snapshot.config.battery_charge_limit_80}
           disabled={locked}
           onchange={(v) => write(() => api.setBatteryChargeLimit80(v))}
         />
       {/if}
+      {#each battery.units as unit}
+        {#if unit.full_wh != null || unit.design_wh != null}
+          <div class="row">
+            {unit.name}
+            <small>Tam {unit.full_wh?.toFixed(1) ?? "—"} Wh · Tasarım {unit.design_wh?.toFixed(1) ?? "—"} Wh</small>
+          </div>
+        {/if}
+      {/each}
       {#each Object.keys(rules) as key}
         <ToggleSwitch
           label={rules[key as keyof typeof rules]}

@@ -21,12 +21,15 @@
   let pointer: number | null = null,
     keyboard = false,
     saving = false;
+  const ticks = $derived(Array.from(new Set(
+    Array.from({ length: 5 }, (_, i) => Math.round(min + (max - min) * i / 4)),
+  )));
   const percent = (v: number) => (100 * (v - min)) / Math.max(1, max - min);
   async function finish() {
     if (pointer !== null || keyboard || saving) return;
     saving = true;
     try {
-      if (!disabled && draft !== null && draft !== value) await onchange(draft);
+      if (!disabled && draft !== null && draft !== value && draft >= min && draft <= max) await onchange(draft);
     } finally {
       draft = null;
       saving = false;
@@ -53,7 +56,7 @@
     aria-label={label}
     {min}
     {max}
-    step={min % 5 === 0 ? 5 : 1}
+    step={watts ? 1 : min % 5 === 0 ? 5 : 1}
     {disabled}
     value={shown}
     style:--fill={percent(shown) + "%"}
@@ -86,7 +89,7 @@
   />
   {#if watts}
     <div class="ticks">
-      {#each [45, 70, 90, 115, 140].filter((n) => n >= min && n <= max) as n}
+      {#each ticks as n}
         <button
           {disabled}
           style:left={percent(n) + "%"}

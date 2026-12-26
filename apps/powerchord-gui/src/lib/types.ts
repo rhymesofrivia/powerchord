@@ -56,6 +56,7 @@ export interface ChordProfile {
   platform_profile: PlatformProfile;
   dgpu_policy: DgpuPolicy;
   dgpu_tgp_limit_w: number;
+  dgpu_tgp_user_set?: boolean;
   display_refresh_hz: number;
   brightness_pct: number | null;
   deep_power_save: boolean;
@@ -108,6 +109,12 @@ export interface SimScenarioState {
 }
 
 export interface TelemetrySnapshot {
+  sensors?: SensorReport | null;
+  display?: { report: {
+    observed: { refresh_mhz: number } | null;
+    available_mhz: number[];
+    reason: string | null;
+  } | null } | null;
   cpu_temp_c: number;
   gpu_temp_c: number;
   cpu_usage_pct: number;
@@ -129,6 +136,7 @@ export interface TelemetrySnapshot {
 }
 
 export interface SystemSnapshot {
+  controls?: ControlReport;
   device: DeviceInfo;
   capabilities: DeviceCapabilities;
   config: PowerChordConfig;
@@ -189,3 +197,36 @@ export const THEME_OPTIONS: { id: ThemeId; name: string; desc: string }[] = [
     desc: "Ferah, yüksek okunabilirlikli açık tema",
   },
 ];
+
+interface SensorReading {
+  status: string;
+  value: number | null;
+  percent?: number | null;
+}
+
+interface SensorReport {
+  cpu_temp: SensorReading;
+  gpu_temp: SensorReading;
+  cpu_fan: SensorReading;
+  gpu_fan: SensorReading;
+  fan_control?: { state: string; reason: string | null };
+}
+
+interface ControlReport {
+  controls: {
+    id: string;
+    status: string;
+    reason: string | null;
+    observed: number | string | null;
+    applied?: number | string | null;
+    requested: number | string | null;
+    unit: string;
+  }[];
+  battery: {
+    pct: number | null;
+    power_w: number | null;
+    external_power: boolean | null;
+    units: { name: string; present: boolean; full_wh: number | null; design_wh: number | null }[];
+    charge_limit: { kind: string; enabled: boolean | null; percent: number | null } | null;
+  };
+}

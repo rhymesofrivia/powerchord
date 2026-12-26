@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gpuLimit, panelRates, panelReading } from "../hardware";
   import { api } from "../api";
   import type { ChordProfile, CpuEpp } from "../types";
   import {
@@ -16,6 +17,9 @@
   const p = $derived(snapshot.config.profiles[snapshot.active_chord]),
     c = $derived(snapshot.capabilities),
     d = $derived(snapshot.device);
+  const limit = $derived(gpuLimit(snapshot));
+  const rates = $derived(panelRates(snapshot));
+  const count = $derived(Object.keys(rates).length);
   const patch = (fields: Partial<ChordProfile>) =>
     write(() => api.updateChordProfile({ ...p, ...fields }));
 
@@ -31,23 +35,39 @@
   {:else}
     <h1>{profiles[p.id]} profili</h1>
   {/if}
-  {#if c.has_dgpu && c.has_dgpu_tgp_control}
+  {#if c.has_dgpu}
     <section class="power">
-      <RangeSlider
-        watts
-        label={gpuName(d.dgpu_model) + " güç sınırı (TGP)"}
-        min={45}
-        max={140}
-        value={p.dgpu_tgp_limit_w}
-        disabled={locked}
-        onchange={(v) => write(() => api.setDgpuTgpLimit(v))}
-      />
+      {#if limit.slider}
+        {#key limit.slider.min + "/" + limit.slider.max}
+          <RangeSlider
+            watts
+            label={gpuName(d.dgpu_model) + " güç sınırı (TGP)"}
+            min={limit.slider.min}
+            max={limit.slider.max}
+            value={limit.slider.value}
+            disabled={locked}
+            onchange={(v) => write(() => api.setDgpuTgpLimit(v))}
+          />
+        {/key}
+      {:else}
+        <b>{gpuName(d.dgpu_model)} güç sınırı</b>
+      {/if}
+      {#if !snapshot.is_mock}
+        <div class="between">
+          <small title={limit.reason ?? undefined}>{limit.note}</small>
+          {#if limit.requested}
+            <button disabled={locked} onclick={() => write(() => api.setDgpuTgpLimit(0))}>
+              Varsayılana dön
+            </button>
+          {/if}
+        </div>
+      {/if}
     </section>
   {/if}
 
   <div class="pair settings">
     <section class="box">
-      <h2><Icon name="cpu" />İşlemci ve güç</h2>
+      <h2><Icon name="cpu" />İşlemci ve güç hedefleri</h2>
       <label class="row">
         Güç önceliği
         <select
@@ -75,18 +95,33 @@
     </section>
     <section class="box">
       <h2><Icon name="display" />Dahili ekran</h2>
-      {#if c.has_display_hz_control}
-        <div class="row">
-          Yenileme hızı
-          <Segments
-            label="Yenileme hızı"
-            options={{ "60": "60 Hz", "165": "165 Hz" }}
-            value={String(p.display_refresh_hz)}
-            disabled={locked}
-            onchange={(v) => patch({ display_refresh_hz: Number(v) })}
-          />
-        </div>
-      {/if}
+      <div class="row">
+        <div>Yenileme hızı<small>Etkin {panelReading(snapshot.telemetry)}</small></div>
+        {#if c.has_display_hz_control && count > 1}
+          {#if count <= 2}
+            <Segments
+              label="Yenileme hızı"
+              options={rates}
+              value={String(p.display_refresh_hz)}
+              disabled={locked}
+              onchange={(v) => patch({ display_refresh_hz: Number(v) })}
+            />
+          {:else}
+            <select aria-label="Yenileme hızı" disabled={locked}
+              value={String(p.display_refresh_hz)}
+              onchange={(e) => patch({ display_refresh_hz: Number(e.currentTarget.value) })}>
+              {#if !rates[p.display_refresh_hz]}
+                <option disabled value={String(p.display_refresh_hz)}>Hedef {p.display_refresh_hz} Hz</option>
+              {/if}
+              {#each Object.entries(rates) as [value, name]}<option {value}>{name}</option>{/each}
+            </select>
+          {/if}
+        {:else}
+          <small title={snapshot.telemetry.display?.report?.reason ?? undefined}>
+            {count === 1 ? "Tek hız" : "Hedef " + p.display_refresh_hz + " Hz"}
+          </small>
+        {/if}
+      </div>
       <ToggleSwitch
         label="Geçişte parlaklığı ayarla"
         checked={p.brightness_pct !== null}

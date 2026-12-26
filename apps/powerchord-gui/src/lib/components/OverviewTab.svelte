@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { batteryInfo, cpuReading, fanReading, gpuLimit, panelReading, temperature } from "../hardware";
   import Rotor from "./Rotor.svelte";
   import type { SystemSnapshot } from "../types";
-  import { gpuName, power, remaining, priorities } from "../display";
+  import { gpuName, power, priorities } from "../display";
   import Icon from "./Icon.svelte";
   let {
     snapshot,
@@ -9,12 +10,15 @@
     inspect,
   }: {
     snapshot: SystemSnapshot;
-    history: { cpu: number; gpu: number | null }[];
+    history: { cpu: number | null; gpu: number | null }[];
     inspect: () => void;
   } = $props();
   const t = $derived(snapshot.telemetry),
     p = $derived(snapshot.config.profiles[snapshot.active_chord]),
     caps = $derived(snapshot.capabilities);
+  const cpu = $derived(cpuReading(snapshot));
+  const battery = $derived(batteryInfo(snapshot));
+  const limit = $derived(gpuLimit(snapshot).observed);
   const asleep = $derived(t.dgpu_power_state === "d3-cold");
   const warning = $derived(t.warnings.find((w) => !/^salt[- ]okunur/i.test(w)));
   const devices = $derived(
@@ -25,7 +29,8 @@
         key,
         gpu,
         sleep,
-        temp: gpu ? t.gpu_temp_c : t.cpu_temp_c,
+        temp: temperature(t, key),
+        fan: fanReading(t, key),
         usage: sleep ? 0 : Math.round(gpu ? t.gpu_usage_pct : t.cpu_usage_pct),
       };
     }),
@@ -65,7 +70,7 @@
       </span><button onclick={inspect}>İncele</button>
     </div>{/if}
   <div class={["pair", { single: !caps.has_dgpu }]}>
-    {#each devices as { key, gpu, sleep, temp, usage }}
+    {#each devices as { key, gpu, sleep, temp, usage, fan }}
       {#if !gpu || caps.has_dgpu}
         <section
           class="box"
@@ -119,8 +124,8 @@
               <div><strong>%{usage}</strong><small>Kullanım</small></div>
             </div>
             <div class="trend">
-              <div class={["temperature", { hot: !sleep && temp >= 80 }]}>
-                {#if sleep}<span>Uykuda</span>{:else}{temp.toFixed(1)}<sup>
+              <div class={["temperature", { hot: temp !== null && temp >= 80 }]}>
+                {#if sleep}<span>Uykuda</span>{:else if temp === null}<span>—</span>{:else}{temp.toFixed(1)}<sup>
                     °C
                   </sup>{/if}
               </div>
@@ -141,7 +146,7 @@
                   stroke-width="1.8"
                   vector-effect="non-scaling-stroke"
                 />
-                {#if !sleep}<circle
+                {#if temp !== null}<circle
                     cx="295"
                     cy={Math.min(60, Math.max(2, 100 - temp))}
                     r="3"
@@ -154,17 +159,17 @@
             {#if gpu}
               <div class="between">
                 <span class="muted">Güç tüketimi</span><b>
-                  {power(t)}{#if caps.has_dgpu_tgp_control}
-                    <span class="muted">/ {p.dgpu_tgp_limit_w} W</span>{/if}
+                  {power(t)}{#if limit !== null}
+                    <span class="muted">/ {limit} W</span>{/if}
                 </b>
               </div>
               <div class="track">
                 <div
-                  style:width={(sleep
+                  style:width={(sleep || !limit
                     ? 0
                     : Math.min(
                         100,
-                        (t.dgpu_power_w / Math.max(1, p.dgpu_tgp_limit_w)) *
+                        (t.dgpu_power_w / limit) *
                           100,
                       )) + "%"}
                 ></div>
@@ -172,12 +177,12 @@
             {:else}
               <div class="between">
                 <span class="muted">Güç önceliği</span><b>
-                  {priorities[p.cpu_epp]}
+                  {priorities[cpu.epp as keyof typeof priorities] ?? "—"}
                 </b>
               </div>
               <div class="between">
                 <span class="muted">Turbo Boost</span><b>
-                  {p.cpu_boost ? "Açık" : "Kapalı"}
+                  {cpu.boost === null ? "—" : cpu.boost ? "Açık" : "Kapalı"}
                 </b>
               </div>
             {/if}
@@ -187,8 +192,8 @@
               <div class="flex">
                 <Rotor
                   size={44}
-                  rpm={gpu ? t.gpu_fan_rpm : t.cpu_fan_rpm}
-                  pct={gpu ? t.gpu_fan_pct : t.cpu_fan_pct}
+                  rpm={fan.rpm ?? 0}
+                  pct={fan.pct ?? 0}
                 />{caps.has_independent_fans
                   ? gpu
                     ? "GPU fanı"
@@ -196,9 +201,9 @@
                   : "Fan"}
               </div>
               <div>
-                <strong>{gpu ? t.gpu_fan_rpm : t.cpu_fan_rpm}</strong>
+                <strong>{fan.rpm ?? "—"}</strong>
                 <span class="muted">
-                  RPM · %{gpu ? t.gpu_fan_pct : t.cpu_fan_pct}
+                  RPM{#if fan.pct !== null} · %{fan.pct}{/if}
                 </span>
               </div>
             </div>
@@ -210,19 +215,14 @@
   <div class="strip box">
     <div>
       <div class="flex muted"><Icon name="battery" />Pil ve güç</div>
-      <strong>%{Math.round(t.battery_pct)}</strong> · {remaining(t)}
+      <strong>{battery.pct}</strong> · {battery.remaining}
       <small>
-        {t.on_ac_power
-          ? t.battery_power_w.toFixed(1) + " W · "
-          : ""}{caps.has_battery_charge_limit
-          ? "%80 sınırı " +
-            (snapshot.config.battery_charge_limit_80 ? "açık" : "kapalı")
-          : ""}
+        {[battery.ac && battery.flow, caps.has_battery_charge_limit && battery.summary].filter(Boolean).join(" · ")}
       </small>
     </div>
     <div>
       <div class="flex muted"><Icon name="display" />Dahili ekran</div>
-      <strong>{t.active_refresh_hz} Hz</strong><small>
+      <strong>{panelReading(t)}</strong><small>
         Derin tasarruf {p.deep_power_save ? "açık" : "kapalı"}
       </small>
     </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fanReading, temperature } from "../hardware";
   import { api } from "../api";
   import type { FanCurve } from "../types";
   import { profiles, type SettingsProps } from "../display";
@@ -10,6 +11,7 @@
   const p = $derived(snapshot.config.profiles[snapshot.active_chord]),
     c = $derived(snapshot.capabilities),
     t = $derived(snapshot.telemetry);
+  const control = $derived(t.sensors?.fan_control);
   const dual = $derived(c.has_independent_fans && c.has_dgpu);
   const options = {
     auto: "Otomatik",
@@ -127,13 +129,13 @@
       {/each}
     </div>
   </div>
-  {#snippet gauge(
-    title: string,
-    rpm: number,
-    pct: number,
-    temp: number | null,
-    tone: string,
-  )}
+  {#if control && ["fallback", "failed", "unconfirmed"].includes(control.state)}
+    <small role="status">{control.state === "fallback" ? "Fanlar otomatik modda." : "Fan ayarı doğrulanamadı."} {control.reason ?? ""}</small>
+  {/if}
+  {#snippet gauge(title: string, chip: "cpu" | "gpu", tone: string)}
+    {const fan = $derived(fanReading(t, chip))}
+    {const pct = $derived(fan.pct ?? 0)}
+    {const temp = $derived(temperature(t, chip))}
     <div class="gauge" style:--tone={tone}>
       <svg class="scale" viewBox="0 0 240 180" aria-hidden="true">
         <g transform="rotate(150 120 120)" stroke-width="5" fill="none">
@@ -162,28 +164,24 @@
           />
         {/each}
       </svg>
-      <Rotor {rpm} {pct} />
+      <Rotor rpm={fan.rpm ?? 0} {pct} />
       <b>{title}</b>
-      <div class="rpm">{rpm} <em>RPM</em></div>
+      <div class="rpm">{fan.rpm ?? "—"} <em>RPM</em></div>
       <div class="metrics">
-        <span>{temp === null ? "Uykuda" : temp.toFixed(1) + " °C"}</span>
-        <span>%{pct}</span>
+        <span>{chip === "gpu" && t.dgpu_power_state === "d3-cold" ? "Uykuda" : temp === null ? "—" : temp.toFixed(1) + " °C"}</span>
+        <span>{fan.pct === null ? "—" : "%" + fan.pct}</span>
       </div>
     </div>
   {/snippet}
   <div class="fans">
     {@render gauge(
       dual ? "CPU fanı" : "Sistem fanı",
-      t.cpu_fan_rpm,
-      t.cpu_fan_pct,
-      t.cpu_temp_c,
+      "cpu",
       "var(--accent)",
     )}
     {#if dual}{@render gauge(
         "GPU fanı",
-        t.gpu_fan_rpm,
-        t.gpu_fan_pct,
-        t.dgpu_power_state === "d3-cold" ? null : t.gpu_temp_c,
+        "gpu",
         "var(--other)",
       )}{/if}
   </div>
@@ -245,7 +243,7 @@
       <FanCurveEditor
         title="CPU eğrisi"
         curve={p.cpu_fan_curve}
-        currentTemp={t.cpu_temp_c}
+        currentTemp={temperature(t, "cpu")}
         disabled={locked}
         onchange={(v) =>
           write(() => api.setFanCurves(p.id, v, p.gpu_fan_curve))}
@@ -253,7 +251,8 @@
       {#if dual}<FanCurveEditor
           title="GPU eğrisi"
           curve={p.gpu_fan_curve}
-          currentTemp={t.dgpu_power_state === "d3-cold" ? null : t.gpu_temp_c}
+          currentTemp={temperature(t, "gpu")}
+          asleep={t.dgpu_power_state === "d3-cold"}
           accentColor="var(--other)"
           disabled={locked}
           onchange={(v) =>

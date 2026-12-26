@@ -170,12 +170,14 @@ replace_services() {
     if ! is_recorded "$unit" || was_masked "$(recorded_enabled "$unit")"; then
       continue
     fi
-    systemctl stop "$unit"
+    # Block D-Bus activation before stopping. Otherwise a desktop client can
+    # immediately restart power-profiles-daemon and cancel the stop job.
     if ! systemctl mask "$unit"; then
       # A unit file in /etc/systemd/system cannot be masked.
       warn "$unit could not be masked, disabling it instead"
       systemctl disable "$unit"
     fi
+    systemctl stop "$unit" || return 1
   done
 }
 
