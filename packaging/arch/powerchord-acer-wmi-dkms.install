@@ -1,0 +1,8 @@
+post_install() {
+  cat <<'NOTE'
+==> For Acer Nitro and Predator laptops only. Check that DKMS built the module before you reboot:
+      dkms status powerchord-acer-wmi
+    The stock acer_wmi driver is blacklisted while this package is installed. If the module is
+    missing, install the headers of your kernel or remove this package to get acer_wmi back.
+NOTE
+}

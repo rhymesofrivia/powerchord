@@ -5,110 +5,100 @@ PowerChord is a modular Linux laptop power, thermal, fan, and hybrid dGPU contro
 ## Layer Diagram
 
 ```text
-+-----------------------------------------------------------------------+
-|  Frontends                                                            |
-|  - apps/powerchord-gui (Tauri v2 + Svelte 5 + System Tray)            |
-|  - crates/powerchord-cli (`powerchord` CLI)                           |
-+---------------------------+-------------------------------------------+
-                            | NDJSON over Unix Domain Socket
-                            | ($XDG_RUNTIME_DIR/powerchord.sock)
-                            v
-+-----------------------------------------------------------------------+
-|  crates/powerchord-ipc                                                |
-|  - Shared `IpcRequest` / `IpcResponse` protocol & sync client helper  |
-+---------------------------+-------------------------------------------+
-                            |
-                            v
-+-----------------------------------------------------------------------+
-|  crates/powerchordd (Background Daemon)                               |
-|  - 1 Hz tick loop, automation engine, config persistence              |
-|  - Future (Phase 2): org.freedesktop.UPower.PowerProfiles D-Bus bridge|
-+---------------------------+-------------------------------------------+
-                            | `HardwareBackend` trait
-                            v
-+-----------------------------------------------------------------------+
-|  crates/powerchord-core (Domain & HAL)                                |
-|  - DeviceInfo / DeviceCapabilities                                    |
-|  - Chord profiles (Low, Medium, Max, MaxLlm)                          |
-|  - FanCurve interpolation + 3°C hysteresis engine                       |
-|  - PowerChordConfig (TOML persistence)                                |
-|  - Telemetry & SystemSnapshot models                                  |
-|  - Phase 1: MockNitro16Backend (physics simulator + scenario switches)|
-|  - Phase 2: StandardLinuxBackend (amd-pstate-epp, platform_profile,   |
-|             NVML TGP cap, RTD3 process guard, PCIe power control)     |
-|  - Phase 3: AcerNitro16Backend (Kernel 7.4+ WMI/DKMS, fans, 80% cap,  |
-|             4-zone RGB, LCD overdrive, boot sound, USB off-charging)  |
-+-----------------------------------------------------------------------+
+powerchord-gui (Tauri 2, Svelte 5)   powerchord (CLI)   desktop power menu
+          |                               |                    |
+          +---- NDJSON, Unix socket ------+                    | D-Bus, both PowerProfiles names
+                          |                                    |
+                          v                                    v
+powerchordd   auth.rs      who may change something, asked per request
+              server.rs    bounded request handling and reduced snapshots
+              dbus_bridge.rs, holds.rs   PowerProfiles including HoldProfile
+              one tick per second
+                          |  HardwareBackend trait
+                          v
+powerchord-core
+  linux.rs, linux/power.rs      live backend and automation
+  sensors.rs, cooling.rs        sensor validity and the fan state machine
+  gpu.rs, gpu_power.rs, nvml.rs GPU discovery and power limits
+  cpu.rs, platform.rs, battery.rs, control.rs
+  display/                      session side: detect, plan, switch, verify, undo
+  acer.rs                       VendorExtension for Acer interfaces
+  config_store.rs               tolerant loading, backups, atomic saves
+  mock.rs                       simulator
 ```
 
 ## Key Design Decisions
 
-### 1. Capability-Driven UI (`DeviceCapabilities`)
-Every hardware backend declares a `DeviceCapabilities` structure describing which controls exist on the host machine:
-- `has_dgpu`, `has_dgpu_tgp_control`, `dgpu_wired_outputs` (e.g. `HDMI-A-2` hardwired to the RTX 4060)
-- `has_independent_fans`, `has_custom_fan_curve`
-- `has_battery_charge_limit`, `has_four_zone_rgb`, `has_usb_off_charging`, `has_lcd_overdrive`, `has_boot_sound`, `has_display_hz_control`
+### 1. Requested, applied and observed are different things
+A saved profile is a request. `snapshot.controls` reports for every control (`control_id` in `control.rs`) the device, unit, range or choices, and separately the *requested*, *selected*, *applied* and *observed* value, a status and a reason.
 
-Both the CLI and GUI inspect these flags rather than hardcoding laptop models.
+| Status | Meaning |
+| --- | --- |
+| `applied` | Confirmed by reading it back |
+| `partial` | In force on some parts of the device; the others do not offer the choice |
+| `unverified` | Accepted, but the hardware cannot tell what is in force |
+| `mismatch` | Accepted, but the hardware reports something else |
+| `deferred` | Waits, for example until a sleeping GPU wakes on its own |
+| `rejected` | Outside the current limits; nothing was written |
+| `firmware-default` | No request in force |
+| `unsupported`, `failed`, `observed-only`, `read-only` | As named |
+
+A range that cannot be read leaves the firmware in control. Requests are validated again at startup and on profile switches, AC changes, resume and hotplug. A target that does not fit is kept as a preference and reported, never clamped silently.
+
+`DeviceCapabilities` tells clients which controls exist. `has_dgpu_tgp_control` becomes true only after a write that read back correctly.
 
 ### 2. Hysteresis Fan Curve Engine (`FanCurve`)
-Pure Rust module that normalizes control points `(temp_c, speed_pct)`, performs linear interpolation between adjacent points, and applies configurable cooling hysteresis (default `3°C`). Rising temperatures respond immediately; falling temperatures only step down once they drop by at least `hysteresis_c` below the tracked effective temperature, preventing rapid fan hunting.
+Pure Rust module that normalizes control points `(temp_c, speed_pct)`, performs linear interpolation between adjacent points, and applies configurable cooling hysteresis (default `3°C`). Rising temperatures respond immediately; falling temperatures only step down once they drop by at least `hysteresis_c` below the tracked effective temperature, preventing rapid fan hunting. Every curve commands at least 30% at 75 °C, rising to 90% at 95 °C, whatever its points say.
 
 ### 3. Chord Profiles (`Low`, `Medium`, `Max`, `MaxLlm`)
 - **`low`**: `power` EPP, boost off, `low-power` platform profile, dGPU `Sleep` (`0W D3cold`), `60 Hz`, deep power saving on.
-- **`medium`**: `balance_power` EPP, boost on, `balanced` platform profile, dGPU `OnDemand` (`70W`), `165 Hz`.
-- **`max`**: `performance` EPP, boost on, `performance` platform profile, dGPU `Active` (`140W`), `165 Hz`, LCD overdrive on.
-- **`max-llm`**: `balance_power` EPP, boost off (avoids heating the shared heatpipe during GPU-bound inference), `balanced` platform profile, dGPU `Active` (`90W` efficiency sweet spot), `165 Hz`, quiet sustainable custom fan curve.
+- **`medium`**: `balance_power` EPP, boost on, `balanced` platform profile, dGPU `OnDemand`, `165 Hz`.
+- **`max`**: `performance` EPP, boost on, `performance` platform profile, dGPU `Active`, `165 Hz`, LCD overdrive on.
+- **`max-llm`**: `balance_power` EPP, boost off (avoids heating the shared heatpipe during GPU-bound inference), `balanced` platform profile, dGPU `Active`, `165 Hz`, quiet sustainable custom fan curve.
 
-### 4. Unix Domain Socket NDJSON IPC & Smart GUI Fallback
-- Protocol: newline-delimited JSON (`NDJSON`) over Unix Domain Socket.
-  - Override: `POWERCHORD_SOCKET` env var.
-  - Root daemon bind path: `/run/powerchord/powerchord.sock` (with `0o666` permissions for desktop user access).
-  - User daemon bind path: `$XDG_RUNTIME_DIR/powerchord.sock` (fallback `/tmp/powerchord-$UID.sock`).
-  - Client resolution (`resolve_client_socket_path`): `POWERCHORD_SOCKET` -> `/run/powerchord/powerchord.sock` (if present) -> `$XDG_RUNTIME_DIR/powerchord.sock`.
-- Tauri v2 GUI tries `powerchordd` first so CLI and GUI stay synchronized in real time. If the daemon is unavailable, the GUI seamlessly falls back to an embedded `MockNitro16Backend` instance running inside `src-tauri` and surfaces the connection state (*Servis Bağlı (Linux)*, *Servis Bağlı (Salt-Okunur)*, *Servis Bağlı (Simülasyon)*, or *Gömülü Simülasyon*) in the header bar.
-- Standalone GUI builds enable `custom-protocol` by default so the binary loads bundled `dist/` assets with no Vite dev server required. Closing the main window destroys the WebView (0 MB background WebView RAM) while keeping the tray icon alive; clicking the tray icon recreates the window on demand.
+The watt values stored in the built-in profiles (45, 70, 90 and 140 W) belong to the reference laptop. They are never written to a GPU. Only a value the user chose (`dgpu_tgp_user_set`) is applied, and only within the range the device reports at that moment. The refresh rates are targets for the internal panel, see section 7.
 
-### 5. `UPower.PowerProfiles` D-Bus Bridge (Phase 2)
-`crates/powerchordd/src/dbus_bridge.rs` serves both `org.freedesktop.UPower.PowerProfiles` and legacy `net.hadess.PowerProfiles` over the System Bus (or Session Bus via `--dbus-session` for testing) using `zbus`:
-- `"power-saver"` <-> `ChordId::Low`
-- `"balanced"` <-> `ChordId::Medium`
-- `"performance"` <-> `ChordId::Max` (`MaxLlm` reports `"performance"`)
-If `power-profiles-daemon` already owns the bus name, `powerchordd` logs a warning and continues serving Unix socket IPC without crashing.
+### 4. Socket and D-Bus
+- Newline-delimited JSON over a Unix socket. `POWERCHORD_SOCKET` overrides the path. The root daemon uses `/run/powerchord/powerchord.sock`, a user daemon `$XDG_RUNTIME_DIR/powerchord.sock` or `/tmp/powerchord-$UID.sock`. Clients try the system socket first.
+- The socket is bound before the backend is created, so a second daemon stops before it touches hardware. Clients refuse a server that runs neither as root nor as themselves.
+- `auth.rs` classifies every request. A new `IpcRequest` does not compile until it is classified. The policy is in [SECURITY.md](../SECURITY.md).
+- Added fields are optional, so older clients and daemons can still talk to each other.
+- `dbus_bridge.rs` serves `org.freedesktop.UPower.PowerProfiles` and `net.hadess.PowerProfiles` from shared state: `power-saver` is `low`, `balanced` is `medium`, `performance` is `max` or `max-llm`. `HoldProfile` overrides the profile temporarily and pauses automation. The user's own choice stays the saved one. The bridge starts in the background, so the names can appear shortly after the socket. If another service owns them, the daemon continues without the bridge.
+- Without a daemon the GUI runs an embedded simulator and says so in the header. Closing the window destroys the WebView and keeps the tray.
 
-### 6. Standard Linux Backend (`LinuxStandardBackend`)
-- Dependency-injected `sysfs_root` and `proc_root` for deterministic fake-sysfs unit testing.
-- Strict `amd-pstate-epp` ordering: write `scaling_governor = "powersave"` before setting `power`/`balance_power`/`balance_performance`; write `performance` for `CpuEpp::Performance`.
-- Supports both AMD `cpufreq/boost` and inverted Intel `intel_pstate/no_turbo`.
-- Filters out wireless peripheral batteries (`scope != "System"`) and computes wattage from `current_now * voltage_now` when `power_now` is absent.
-- Checks PCI `power/runtime_status` BEFORE touching NVML (`libnvidia-ml.so.1`, loaded dynamically via `libloading`) so suspended dGPUs are never woken up by polling.
-- Supports direct NVML power limits with locked-clock fallback on mobile VBIOSes returning `NotSupported`.
-- Drops `NvmlClient` immediately after polling/writes when `DgpuPolicy` is `Sleep` or `OnDemand`, closing `/dev/nvidiactl` so RTD3 `D3cold` is never blocked, and excludes `powerchordd`'s own PID from dGPU process listings.
-- Unix socket server checks `stream.peer_cred()` before executing mutating commands.
+### 5. Sensors and cooling
+- Channels are matched by driver, device path and label, never by `hwmonN` or `cardN`. Fans without a documented CPU or GPU meaning stay unassigned. ACPI zones do not stand in for a CPU sensor.
+- A sample is `valid`, `missing`, `stale`, `invalid` or `suspended`. Zero RPM is a valid speed. Zero degrees is not a valid temperature. The plain fields such as `cpu_temp_c` predate this and are 0 when unknown; `telemetry.sensors` has the status, age and source.
+- `cooling.rs` commands a custom curve only from valid samples. If a needed temperature disappears, both fans return to the firmware in the same tick. The curve resumes after five good ticks. A profile switch evaluates the new curve at once from fresh readings and never repeats an old speed. A GPU that is asleep leaves only its own fan to the firmware.
+- The laptop's GPU fan follows the only discrete GPU that the kernel does not mark as removable, whichever GPU is selected for power limits. With none or several, the firmware keeps that fan and the CPU curve continues.
+- An idle GPU is asked for telemetry every 15 to 60 s, because each query delays its suspend. This includes its hwmon sensors and applies to every GPU separately. An unreadable runtime status means it is not touched. Only a reading taken in the same tick controls a fan. Older ones are for display and become `stale` after two seconds. While a custom curve is active and fans can be written, the GPU is read every tick.
+- Fan writes are read back, retried when they fail and repeated after resume and AC changes. The daemon returns the fans to the firmware when it stops. `ExecStopPost=` runs `powerchordd --restore-firmware-fans` for the cases where it could not, such as SIGKILL.
+- A custom speed expires 4 s after the last completed evaluation. `fan_guard.rs` then returns the fans to the firmware from its own thread, which never calls a GPU driver, so a blocked driver cannot freeze a low speed. It shares one lock with the policy. Full speed is left alone.
+- A refused speed withdraws custom fan control from the capabilities, even if the return to the firmware worked. It is offered again after an accepted speed, resume, an AC change or a newly found driver.
+- The control loop reports each completed tick to systemd. After 30 s without one the daemon is killed, which returns the fans. Nothing slow may run under the backend lock: `iw` runs on its own thread with a deadline.
+- After `shutdown()` the backend refuses every change. A new setter on `HardwareBackend` starts with `ensure_running()`.
 
-### 7. Pluggable `VendorExtension` & `AcerNitroExtension` (Phase 3)
-`crates/powerchord-core/src/acer.rs` implements the pluggable `VendorExtension` trait layered onto `LinuxStandardBackend`:
-- Detects `<sysfs>/devices/platform/acer-wmi/nitro_sense` (or `predator_sense`), `four_zoned_kb`, and mainline fallbacks (`acer-wmi-battery/*/health_mode`, `BAT*/charge_behaviour`).
-- Prioritizes `hwmon` device `name == "acer"` for `fan1_input` / `fan2_input` RPM readings.
-- Applies exact kernel sysfs protocols:
-  - `fan_speed`: `"0,0"` (Auto), `"100,100"` (Max), `"{1..=100},{1..=100}"` (Custom) with write deduplication and safe `"0,0"` reset on daemon shutdown (`Drop`).
-  - `battery_limiter`, `usb_charging`, `lcd_override`, `backlight_timeout`, `boot_animation_sound`.
-  - `per_zone_mode`: 6-char hex without `#` (`"{z1},{z2},{z3},{z4},{brightness}"` for Static; `"000000,000000,000000,000000,0"` for Off).
-  - `four_zone_mode`: `"1,0,{brightness},0,{r},{g},{b}"` for Breathing; `"3,5,{brightness},1,0,0,0"` for Wave.
-- Kernel 7.4+ DKMS driver package lives in `drivers/powerchord-acer-wmi/` (patched `strncpy` -> `memcpy` and bitwise `&` -> logical `&&`, auto-enabling `LLVM=1` on Clang-built kernels like CachyOS). Manual installer helper: `scripts/install-acer-driver.sh`.
+### 6. Power
+- GPUs are identified by PCI address, vendor, device and subsystem, and re-checked before each driver access. `power/runtime_status` is read first. A suspended GPU is never queried.
+- Limits come from NVML or amdgpu `power1_cap` and are read again for every write. The original limit is restored on shutdown if PowerChord changed it. If the GPU sleeps then, or the daemon is killed, a record in `/run/powerchord/gpu-power-limits.json` lets the next start restore it once the GPU wakes. The record counts only for the same board, by NVML UUID or amdgpu `unique_id`, and only while the limit is recognizably PowerChord's: the value it set, or the nearest bound after the allowed range shrank. When in doubt nothing is written. A removable GPU without such an ID loses its record on unplug and restart. A working GPU stays selected when another one appears.
+- PowerChord sets no GPU clocks. A clock cap cannot guarantee watts and an existing lock cannot be read. `powerchord gpu-reset-clocks` clears a lock left by older versions.
+- RAPL package domains are shown, not written. EPP, boost and platform profiles do not establish a CPU watt range.
+- Battery capacity is measured, dual batteries are combined, and missing AC data is not treated as unplugged. A percentage threshold, a firmware-defined limit (Lenovo conservation, `Long_Life`) and stopped charging (`inhibit-charge`) are different things. Only exactly 80 or 100% counts as `applied`, and `observations` lists each battery.
 
-### 8. Wayland/X11 Display Hz, Backlight & Automation Engine (Phase 4)
-- `crates/powerchord-core/src/display.rs`: User-session `DisplayManager` with auto-detection for KDE Plasma (`kscreen-doctor -j`), Hyprland (`hyprctl -j monitors`), Sway (`swaymsg -t get_outputs`), and X11 (`xrandr`). Targets ONLY internal panels (`eDP*`/`LVDS*`/`DSI*`), keeps current resolution, and picks the closest refresh rate (handles fractional rates like `60.03 Hz` vs `165.00 Hz`).
-- Exposed to user sessions via `powerchord-gui` (syncs automatically when `!snapshot.is_mock`) and headless CLI commands `powerchord display status` / `powerchord session-agent`.
-- Optional per-chord backlight brightness (`ChordProfile::brightness_pct: Option<u8>`, default `None`) targeting `/sys/class/backlight/*` (`amdgpu_bl*` -> `intel_backlight` -> `nvidia_wmi_ec_backlight`).
-- Real hardware automation engine in `LinuxStandardBackend::tick()`:
-  - AC/Battery transitions remember the previous chord and restore it on re-plug.
-  - VRAM-guarded LLM detection (`ollama`, `llama-server`, `vllm`, etc.) ignores idle `ollama serve` unless VRAM >= 256 MB, an inference child process is running, or CPU >= 45%.
-  - Gaming detection triggers on `gamemoded`/`gamescope` or non-desktop 3D apps using >= 512 MB VRAM.
-  - 2-tick enter / 8-tick exit hysteresis with manual override respect.
-- `apply_active_profile()` synchronizes `fan_mode`, `lcd_overdrive`, and `platform_profile` fallback (`low-power`, `quiet`, `balanced`, `balanced-performance`, `performance`) including firmware battery restrictions (`-EOPNOTSUPP`).
-- `apply_deep_power_save()` also applies `iw dev <iface> set power_save <on|off>` on discovered wireless interfaces when running live as root.
+### 7. Displays
+- Runs in the user session, in the GUI or `powerchord session-agent`. A lock keeps the two from competing. Adapters: KDE (`kscreen-doctor`), Hyprland (`hyprctl`), Sway (`swaymsg`) and X11 (`xrandr`). GNOME has none yet.
+- Only the internal panel changes, only at its current resolution, and only to an advertised mode whose nominal rate matches: 59.94 satisfies 60. `[display] allow_nearest_rate = true` permits other rates and `external_connectors` opts in further outputs.
+- After a switch the mode, interlacing and variable refresh are read back. If anything else changed, all disturbed outputs are put back. Without a match the current mode stays.
+- `active_refresh_hz` is the *requested* rate, kept for older clients. `telemetry.display` has what the session observed.
+- A rate the user sets by hand stays until the requested rate or the set of active outputs changes. On Hyprland a switch is refused, with a reason, when a VRR, HDR or ICC rule might apply.
 
-### 6. Multi-Distro & Compositor Roadmap
-- Display refresh rate and brightness adapters (Phase 4) will use modular compositor backends: KDE (`kscreen-doctor`), GNOME (Mutter D-Bus), Hyprland (`hyprctl`).
-- Packaging (Phase 5) targets Arch/CachyOS (`PKGBUILD`), Fedora (RPM), and Debian/Ubuntu (DEB) with unprivileged user GUI and systemd-managed `powerchordd`.
+### 8. Acer interfaces
+`acer.rs` implements `VendorExtension` for `nitro_sense`, `predator_sense`, `four_zoned_kb` and the mainline battery limit.
+- `fan_speed` holds `"cpu,gpu"`. 0 returns that fan to the firmware, `"100,100"` is full speed.
+- Full speed set outside PowerChord, such as with the turbo key, is left alone by automation, profile holds, AC changes and resume. If a platform profile or AC change makes the driver lower it, it is put back. It ends with the key, or when the user chooses a profile, fan mode or curve. If PowerChord is already commanding full speed, the two cannot be told apart.
+- The driver in `drivers/powerchord-acer-wmi/` restored saved manual speeds on AC changes, with nothing watching the temperature. The version here does not, and returns the fans to the firmware when it is unloaded. It has been compiled, not loaded.
+
+### 9. Automation and configuration
+- AC and workload changes switch the profile with 2 ticks to enter and 8 to leave, and respect a manual choice. An idle `ollama serve` does not count as a workload. Workloads are followed during a hold and count once it ends. One whose rule is off never displaces one whose rule is on.
+- Only the profile the user chose is saved. Automatic switches and holds are temporary. The battery rule also applies at startup. Turning a rule off ends its effect at the next tick.
+- A single bad value in `config.toml` falls back to its default and the rest is kept. Before anything is lost, the original is preserved as `config.toml.bak-N`. Saves are atomic.

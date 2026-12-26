@@ -3,17 +3,30 @@
 Record each feature separately. A model can report temperatures while leaving
 fan control to firmware. A passing build alone says nothing about that control.
 
-| Area | Evidence at the Phase 5 handoff | Next check |
+**No control has been verified on physical hardware since the Phase 5 handoff.** Phases 6 to 9 were developed on a Lenovo laptop that has no Acer interfaces. On it, PowerChord only read values. Every write below was tested against temporary sysfs trees and simulated drivers.
+
+| Area | Evidence | Next check |
 | --- | --- | --- |
-| Acer Nitro 16 AN16-41 | Reference model, earlier read-only observations and fake sysfs tests | Validate automatic fan recovery, suspend and AC transitions on hardware |
-| Standard BAT thresholds | Temporary sysfs tests for 80/100 and read-only mode | ASUS, ThinkPad, MSI and dual-battery laptops exposing the attribute |
-| IdeaPad / Legion | Temporary sysfs conservation switch tests | Record firmware behavior and actual charge ceiling |
-| Sensor discovery | Limited hwmon names and channel assumptions | Intel, AMD, ARM, fanless, multiple hwmon chips and thermal zones |
-| CPU and GPU power | Reference limits and partial NVML discovery | Compare supported ranges, requests and readback on AC and battery |
-| Display modes | Internal panel mode planning | Fractional rates, mixed monitors, docking and session readback |
-| Hybrid graphics | NVIDIA-oriented implementation | AMD/Intel graphics, no dGPU, external monitor, runtime suspend |
-| Desktop | Tray-only launch observed without a WebKit child | Open, close, reopen, quit, login and display refresh after resume |
-| Packaging | Staged Arch package files and shell syntax checked | Fresh install, upgrade, interrupted install and removal |
+| Acer fans | Fixture: curve, per-fan automatic mode, lost sensors, failed writes, resume, driver reload, daemon stop and crash | [Acer checklist](ACER_CHECKLIST.md) |
+| Acer driver changes | Compiled with 0 warnings, never loaded | Load, AC change and unload on an Acer |
+| Sensor discovery | Observed on one AMD Lenovo. Fixture: Intel, AMD, reordered and duplicate devices, fanless | Intel, ARM, more vendors |
+| GPU power limits | Simulated NVML and amdgpu: 10 to 140+ W ranges, locked GPU, several GPUs, hotplug, unplugging | Any laptop that accepts a limit, on AC and battery |
+| GPU sleep | Observed: the suspended NVIDIA GPU stayed suspended while the daemon ran read-only | Whether an idle GPU falls asleep with the 15 to 60 s polling |
+| CPU EPP, boost, platform profile, ASPM | Fixture | AMD and Intel hardware |
+| Charge limits | Fixture: 80/100 thresholds, conservation mode, dual batteries. Observed: `Long_Life` recognized as firmware-defined | ASUS, ThinkPad, MSI, IdeaPad with the actual ceiling |
+| Display modes | Observed read-only on KDE: 60, 120 and 240 Hz detected. Fixture: KDE, Hyprland, Sway, X11, fractional rates, rejected switches | Real switches, docking, lid and resume on each desktop |
+| Authorization | Private D-Bus with simulated logind | Real sessions, user switching, SSH, elogind |
+| systemd sandbox | `systemd-analyze verify` | Running service with the NVIDIA driver and `iw` |
+| Installer | Simulated systemd: install, upgrade, failure, interruption, removal | A real distribution in a VM |
+
+### Automated on every change
+
+| Distribution | Build, tests, simulator | Install and remove files | Packages |
+| --- | --- | --- | --- |
+| Arch Linux | Yes | Yes | Main package without DKMS; driver compiled through DKMS |
+| Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed | Yes | Yes | None yet |
+
+These run in containers without laptop hardware or systemd, on x86_64 only.
 
 ## Test sequence
 
@@ -41,6 +54,7 @@ Use one of **untested**, **simulated**, **fixture**, **observed**, **write verif
 
 | Commit | Model / CPU / GPU | Distro / kernel / driver | Desktop | Feature / source | Result and units | Restored? |
 | --- | --- | --- | --- | --- | --- | --- |
+| 60903a9 | Lenovo 21U0 / Ryzen 9 8940HX / AMD iGPU + NVIDIA dGPU | CachyOS / 7.4.0-4 | KDE Plasma | CPU temperature, fan RPM, battery, panel mode | observed | nothing written |
 | | | | | | | |
 
 Omit serial numbers, machine IDs, usernames, absolute personal paths, process

@@ -11,7 +11,7 @@
 
 PowerChord remembers how you want your laptop to run on battery and at your desk. A profile groups CPU power preferences, cooling, GPU power limits, display refresh rate and optional brightness. Use the desktop app or control the same daemon from the terminal.
 
-**Hardware status** · Development targets the Acer Nitro 16 AN16-41 with Ryzen 7 7840HS and RTX 4060 Laptop GPU. Available controls depend on the kernel, firmware and drivers. Other laptops are unverified. The simulator works without Acer hardware.
+**Hardware status** · The reference laptop is the Acer Nitro 16 AN16-41 with Ryzen 7 7840HS and RTX 4060 Laptop GPU. PowerChord detects what each laptop offers and leaves the rest to the firmware. Available controls depend on the kernel, firmware and drivers. See [what has been tested where](docs/COMPATIBILITY.md). The simulator works without Acer hardware.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ Look for **Simülasyon** at the top right. The socket override forces the embedd
 
 ## System installation
 
-Phases 1–5 are complete. On a systemd distribution with D-Bus, util-linux
+On a systemd distribution with D-Bus, util-linux
 (`runuser`) and the build prerequisites above, run from the repository root:
 
 ```sh
@@ -42,10 +42,16 @@ powerchord display status
 ```
 
 The installer builds as the invoking user. Pass `--prebuilt` to reuse all three
-binaries in `target/release`. It stops and masks DAMX and power-profiles-daemon,
-then enables PowerChord for KDE/GNOME power menus. Log in again for tray
-autostart. Run `sudo ./scripts/uninstall.sh` to remove the installation and
-undo masks created by the installer. Configuration stays in `/etc/powerchord`.
+binaries in `target/release`. It stops and masks DAMX, power-profiles-daemon,
+tuned-ppd and TLP if installed, then enables PowerChord for KDE/GNOME power
+menus. A failed installation restores the previous state. Log in again for tray
+autostart. Run `sudo ./scripts/uninstall.sh` to remove the installation and give
+those services their previous state back. Configuration stays in
+`/etc/powerchord` unless you add `--purge`. For other init systems see the
+[guide](docs/GUIDE.md#hardware-integration).
+
+Changing settings needs an active local session. Over SSH, use `sudo`. See
+[local access](SECURITY.md).
 
 **Arch/CachyOS** · From `packaging/arch`, run `makepkg -s` to build the local
 Git HEAD. Install the main `powerchord` package with your package manager.
@@ -88,20 +94,20 @@ exec powerchord-gui --minimized
 
 ## Profile defaults
 
-| Desktop | CLI mode | GPU power limit | Panel |
+| Desktop | CLI mode | Suggested GPU limit | Panel |
 | --- | --- | ---: | ---: |
 | Düşük | `low` | 45 W | 60 Hz |
 | Orta | `medium` | 70 W | 165 Hz |
 | Verimli Yüksek | `max-llm` | 90 W | 165 Hz |
 | Unleashed | `max` | 140 W | 165 Hz |
 
-These are configurable targets for the reference laptop. Actual power draw and available refresh rates vary. For example, use **Verimli Yüksek** for a local model with a 90 W GPU budget. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
+These are values for the reference laptop. The GPU stays at its firmware default until you choose a limit, and only values your GPU accepts are applied. For a local model with a 90 W budget, select **Verimli Yüksek** and run `powerchord tgp 90`. A panel without the requested rate keeps its current mode. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
 
 ## Going further
 
+- [Release notes, changed behavior and how to go back](docs/RELEASE_NOTES.md)
+- [Hardware compatibility and release evidence](docs/COMPATIBILITY.md) · [Checks that need the Acer](docs/ACER_CHECKLIST.md)
 - [Engineering handoff and device-specific power and display requirements](docs/HANDOFF.md)
-- [Hardware compatibility and release evidence](docs/COMPATIBILITY.md)
-
 - [Run a simulated workload, inspect real telemetry or troubleshoot the connection](docs/GUIDE.md)
 - [Explore the Rust daemon, Unix socket and Tauri/Svelte frontend](docs/ARCHITECTURE.md)
 - [Run tests and contribute hardware reports](CONTRIBUTING.md) · [Report a security concern](SECURITY.md)

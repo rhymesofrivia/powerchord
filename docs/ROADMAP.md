@@ -57,13 +57,23 @@ Unprivileged user-space workspace with zero changes to `/sys`, `/etc`, or `/usr`
 All five phases are complete. See [installation and CLI examples](../README.md#system-installation)
 and [Hyprland/Sway session setup](../README.md#hyprland-and-sway).
 
-## Phases 6–10 — Planned
+## Phases 6–10 — Implemented, not verified on hardware
 
-See the [engineering handoff](HANDOFF.md) for acceptance tests and the
-[compatibility matrix](COMPATIBILITY.md) for device evidence.
+See the [requirements](HANDOFF.md), the [evidence](COMPATIBILITY.md) and the
+[draft release notes](RELEASE_NOTES.md).
 
-- [ ] 6. Sensor discovery and safe fan recovery
-- [ ] 7. Per-device CPU and GPU power limits, display modes and batteries
-- [ ] 8. Authorization and installation recovery
-- [ ] 9. Distribution packaging and continuous integration
+- [x] 6. Sensor discovery and safe fan recovery
+- [x] 7. Per-device CPU and GPU power limits, display modes and batteries
+- [x] 8. Authorization and installation recovery
+- [x] 9. Continuous integration on five distributions, Arch packages and staging without systemd
 - [ ] 10. Community validation and release candidate
+  - [ ] [Checks that need the Acer](ACER_CHECKLIST.md)
+  - [ ] License texts
+  - [ ] An independent build and review before tagging
+
+### Open
+
+- [ ] Interface labels that assume the reference laptop
+- [ ] GNOME display adapter
+- [ ] Packages for Debian, Fedora and openSUSE
+- [ ] Fan providers for other vendors. Lenovo fans can be read but not yet controlled

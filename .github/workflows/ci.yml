@@ -84,3 +84,41 @@ jobs:
             npm --prefix apps/powerchord-gui ci
             ./scripts/verify.sh
           '
+      - name: Install and remove without an init system
+        run: |
+          ./scripts/install.sh --prebuilt --no-init
+          for binary in powerchordd powerchord; do "/usr/bin/$binary" --help >/dev/null; done
+          if ldd /usr/bin/powerchord-gui | grep 'not found'; then exit 1; fi
+          ./scripts/uninstall.sh --no-init
+          left=$(find /etc /usr -name '*powerchord*')
+          [[ -z $left ]] || { echo "Left behind: $left"; exit 1; }
+
+  # Builds the committed revision with makepkg, then installs the main package without the Acer
+  # driver. The driver is only compiled. Nothing here loads a kernel module.
+  arch-package:
+    name: Arch packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install dependencies
+        run: >-
+          pacman -Syu --noconfirm --needed git rust npm nodejs pkgconf dbus systemd
+          webkit2gtk-4.1 libayatana-appindicator
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build as a regular user
+        run: |
+          useradd --create-home builder
+          chown -R builder .
+          install -d -o builder /tmp/packages
+          cd packaging/arch
+          runuser -u builder -- env PKGDEST=/tmp/packages makepkg
+      - name: Install, reinstall and remove
+        env:
+          POWERCHORD_DISPOSABLE: 1
+        run: packaging/arch/test-packages.sh /tmp/packages --with-dkms

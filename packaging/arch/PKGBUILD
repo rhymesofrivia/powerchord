@@ -22,11 +22,18 @@ build() {
   CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release --workspace
 }
 
+check() {
+  cd "$srcdir/powerchord"
+  CARGO_TARGET_DIR="$PWD/target" cargo test --locked --release --workspace
+}
+
 package_powerchord() {
   depends=(gcc-libs glibc gtk3 webkit2gtk-4.1 libayatana-appindicator dbus systemd)
   optdepends=('powerchord-acer-wmi-dkms: Acer Nitro and Predator firmware controls'
               'iw: Wi-Fi power saving' 'libkscreen: KDE display control'
               'xorg-xrandr: X11 display control')
+  backup=(etc/xdg/autostart/powerchord-autostart.desktop)
+  install=powerchord.install
   cd "$srcdir/powerchord"
   source packaging/files.sh
   local powerchord_dest=$pkgdir
@@ -37,6 +44,7 @@ package_powerchord-acer-wmi-dkms() {
   pkgdesc='Optional Acer Nitro and Predator WMI driver for PowerChord'
   license=('GPL-2.0-or-later')
   depends=(dkms)
+  install=powerchord-acer-wmi-dkms.install
   cd "$srcdir/powerchord"
   install -Dm644 -t "$pkgdir/usr/src/powerchord-acer-wmi-$pkgver" \
     drivers/powerchord-acer-wmi/{dkms.conf,Makefile,powerchord_acer_wmi.c}

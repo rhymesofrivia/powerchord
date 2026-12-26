@@ -2,6 +2,10 @@
 
 ## Start here
 
+> Phases 6 to 9 are implemented and Phase 10 is prepared. This document is kept as the
+> requirements. For the current state see the [architecture](ARCHITECTURE.md), the
+> [evidence](COMPATIBILITY.md) and the [checks that need the Acer](ACER_CHECKLIST.md).
+
 Extend PowerChord across Linux devices while preserving the existing desktop
 design. Start with a failing regression test for sensor loss in Phase 6.
 Fix it, verify the result and continue through the work below in small commits.
@@ -91,7 +95,7 @@ Use the same validation for CLI, GUI IPC, automation and D-Bus-triggered profile
 
 ### Displays and refresh rates
 
-- [display.rs](../crates/powerchord-core/src/display.rs) currently chooses the
+- [display/mod.rs](../crates/powerchord-core/src/display/mod.rs) currently chooses the
   closest rate at the current resolution for an internal panel. The Linux
   snapshot populates `active_refresh_hz` from the profile. Read the actual mode
   from the user session after changes. Treat 60 and 165 Hz as reference targets.

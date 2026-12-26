@@ -62,14 +62,24 @@ For a first hardware check, use only the CLI. The GUI and session agent can inde
 )
 ```
 
+To list every temperature and fan sensor with its source and validity, no daemon is needed:
+
+```bash
+./target/debug/powerchord diagnostics         # --json for a report to attach
+```
+
+It writes nothing and does not wake a sleeping GPU. Unknown device names, paths and labels are redacted.
+
 Inspect the model and available sensors before drawing conclusions about support. A suspended NVIDIA GPU may show **Uykuda**. The daemon avoids waking it for NVML readings. A monitor wired directly to the GPU may keep it active.
 
 ## Hardware integration
 
-- CPU settings depend on the kernel's exposed power interfaces. The NVIDIA driver, NVML and laptop firmware determine which GPU limits can be applied.
+- CPU settings depend on the kernel's exposed power interfaces. The NVIDIA driver, NVML and laptop firmware determine which GPU limits can be applied. `powerchord tgp 80` requests a limit, `tgp default` returns to the original one, and `status` tells whether it is applied, deferred or refused.
 - Display detection uses the desktop session's available tool, such as `kscreen-doctor`, `hyprctl`, `swaymsg` or `xrandr`. Preview detection with `./target/debug/powerchord display status`.
-- Independent fans and four-zone lighting need compatible Acer interfaces. The [driver installer](../scripts/install-acer-driver.sh) can disable `damx-daemon.service`, replace DKMS sources and install a [blacklist](../packaging/modprobe.d/powerchord-acer.conf) for `acer_wmi` and `linuwu_sense`. Review driver compatibility and plan how to restore the original modules before using it.
-- The [systemd template](../packaging/systemd/powerchordd.service) expects a daemon in `/usr/bin` and conflicts with `power-profiles-daemon.service`. A privileged Linux daemon can apply the active profile at startup. Review [local access](../SECURITY.md) before deployment.
+- Independent fans and four-zone lighting need compatible Acer interfaces. The [driver installer](../scripts/install-acer-driver.sh) builds the module first, then replaces `damx-daemon.service` and the loaded module, and blacklists `acer_wmi` and `linuwu_sense` last. A failure restores the previous state, and `--rollback` does so later. It refuses to run on other brands. See the [Acer checklist](ACER_CHECKLIST.md).
+- The [systemd template](../packaging/systemd/powerchordd.service) expects a daemon in `/usr/bin` and conflicts with other power managers. A privileged Linux daemon applies the active profile at startup. Review [local access](../SECURITY.md) before deployment.
+- Without systemd, install with `sudo ./scripts/install.sh --prebuilt --no-init` and start `/usr/bin/powerchordd --backend linux` as root from your init system. Run `powerchordd --restore-firmware-fans` whenever it stops. Without elogind, add users who may change settings to a `powerchord` group.
+- For a package, `./scripts/install.sh --prebuilt --destdir DIR` only copies files. `POWERCHORD_BIN_SOURCE`, `POWERCHORD_UNIT_DIR` and `POWERCHORD_DBUS_DIR` override the locations.
 
 ## Configuration and troubleshooting
 
@@ -78,6 +88,14 @@ Inspect the model and available sensors before drawing conclusions about support
 | **Simülasyon** appears unexpectedly | The GUI falls back to its embedded simulator when the daemon is unreachable. Check `POWERCHORD_SOCKET` and run `./target/debug/powerchord status` from the same shell. |
 | CLI and GUI disagree | The embedded simulator has no CLI socket. Start both clients with the same exported socket as above. |
 | Controls are disabled | Check the daemon's read-only flag and reported device capabilities. |
+| A change is refused | Settings need an active local session. Over SSH use `sudo`. See [local access](../SECURITY.md). |
+| Settings are not saved | `powerchord status` names the reason. The system configuration must belong to root and be writable only by root: `sudo chown root:root /etc/powerchord/config.toml && sudo chmod 644 /etc/powerchord/config.toml`, then restart the service. |
+| A setting has no effect | `powerchord status --json` lists each control under `controls` with its status and reason. |
+| The fans ignore the curve | `sensors.fan_control` in the same output names the reason, for example a missing temperature. The firmware is in control until it returns. |
+| Status says "Fan denetimi zamanında çalışamadı" | The fan control could not run for 4 s, usually because a GPU driver call hung. The firmware has the fans until readings are good for five seconds. The journal says `fan policy is stuck`. |
+| The fans stay at a fixed speed | `sudo powerchordd --restore-firmware-fans` returns them to the firmware. |
+| The refresh rate does not change | `powerchord display status` lists the available rates and why a switch was refused. |
+| A `config.toml.bak-1` appeared | The file held something this version could not keep. The original is in the backup. |
 | GUI shows an old build | Rebuild the frontend, then rebuild the Rust workspace. Exit via the tray before reopening. |
 | Settings differ between sessions | User config defaults to `~/.config/powerchord/config.toml` under the XDG config directory. Root uses `/etc/powerchord/config.toml`. The daemon accepts `--config`. Grafit and Tutulma share a backend theme and store the finish locally. |
 

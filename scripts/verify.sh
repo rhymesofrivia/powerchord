@@ -2,11 +2,11 @@
 # Run from a checkout after npm ci. No installation or hardware access.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-for file in scripts/*.sh scripts/*/*.sh packaging/files.sh packaging/arch/PKGBUILD; do
+for file in scripts/*.sh scripts/*/*.sh packaging/files.sh packaging/arch/*.sh packaging/arch/PKGBUILD; do
   bash -n "$file"
 done
 if command -v shellcheck >/dev/null; then
-  shellcheck -x -S warning scripts/*.sh scripts/*/*.sh packaging/files.sh
+  shellcheck -x -S warning scripts/*.sh scripts/*/*.sh packaging/files.sh packaging/arch/*.sh
 fi
 if [[ $EUID != 0 ]]; then
   for test in scripts/tests/*.sh; do

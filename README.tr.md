@@ -1,7 +1,7 @@
 <div align="center">
   <img src="apps/powerchord-gui/src-tauri/icons/128x128.png" width="72" alt="">
   <h1>PowerChord</h1>
-  <p>Linux’ta Acer Nitro 16 için güç profilleri, fan eğrileri ve hibrit grafik yönetimi.</p>
+  <p>Linux dizüstü bilgisayarlar için güç profilleri, fan eğrileri ve hibrit grafik yönetimi.</p>
   <p><a href="README.md">English</a> · <a href="#kurulum">Kurulum</a> · <a href="docs/GUIDE.md">Komut satırı</a> · <a href="docs/ROADMAP.md">Yol haritası</a></p>
 </div>
 
@@ -11,7 +11,7 @@
 
 PowerChord, pilde ve prize bağlıyken kullandığın güç profillerini hatırlar. Tek bir profille işlemci önceliğini, fanları, ekran kartının güç sınırını, ekran yenileme hızını ve istersen parlaklığı değiştirebilirsin.
 
-**Donanım desteği** · Referans cihaz Ryzen 7 7840HS ve RTX 4060 Laptop GPU bulunan Acer Nitro 16 AN16-41. Kullanılabilen ayarlar çekirdeğe, sürücülere ve cihaz yazılımına bağlı. Diğer modellerde uyumluluk doğrulanmadı. Simülasyon için Acer cihaz gerekmiyor.
+**Donanım desteği** · Referans cihaz Ryzen 7 7840HS ve RTX 4060 Laptop GPU bulunan Acer Nitro 16 AN16-41. PowerChord cihazın sunduğu ayarları algılar, kalanını cihaz yazılımına bırakır. Kullanılabilen ayarlar çekirdeğe, sürücülere ve cihaz yazılımına bağlı. [Hangi cihazda neyin denendiğine](docs/COMPATIBILITY.md) bakabilirsin. Simülasyon için Acer cihaz gerekmiyor.
 
 ## Kurulum
 
@@ -40,17 +40,20 @@ Sağ üstte **Simülasyon** yazısını görmelisin. Son komut, sistem servisi a
 
 ## Varsayılan profiller
 
-| Profil | CLI | GPU güç sınırı | Ekran |
+| Profil | CLI | Önerilen GPU sınırı | Ekran |
 | --- | --- | ---: | ---: |
 | Düşük | `low` | 45 W | 60 Hz |
 | Orta | `medium` | 70 W | 165 Hz |
 | Verimli Yüksek | `max-llm` | 90 W | 165 Hz |
 | Unleashed | `max` | 140 W | 165 Hz |
 
-Tablo referans cihaz için ayarlanan hedefleri gösterir. Anlık tüketim ve desteklenen ekran hızları değişebilir. Örneğin yerel bir dil modeli çalıştırırken GPU sınırını 90 W’a çekmek için **Verimli Yüksek** profilini seçebilirsin. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
+Tablo referans cihazın değerlerini gösterir. Sen bir sınır seçene kadar GPU cihaz yazılımının varsayılanında kalır ve yalnızca GPU’nun kabul ettiği değerler uygulanır. Örneğin yerel bir dil modeli için **Verimli Yüksek** profilini seçip `powerchord tgp 90` çalıştırabilirsin. İstenen yenileme hızını desteklemeyen ekran mevcut modunda kalır. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
+
+Ayarları değiştirmek için etkin bir yerel oturum gerekir. SSH üzerinden `sudo` kullan.
 
 ## Teknik belgeler
 
+- [Sürüm notları ve eski sürüme dönüş](docs/RELEASE_NOTES.md) · [Acer’da yapılması gereken kontroller](docs/ACER_CHECKLIST.md)
 - [Simülasyon, salt okunur donanım kontrolü ve sorun giderme](docs/GUIDE.md)
 - [Mimari](docs/ARCHITECTURE.md) · [Katkı rehberi](CONTRIBUTING.md) · [Güvenlik bildirimi](SECURITY.md)
 
