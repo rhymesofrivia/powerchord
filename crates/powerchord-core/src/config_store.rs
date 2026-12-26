@@ -743,7 +743,8 @@ mod tests {
         let without_additions = fs::read_to_string(&path)
             .unwrap()
             .replace("[display]\nallow_nearest_rate = false\nexternal_connectors = []\n\n", "")
-            .replace("dgpu_tgp_user_set = false\n", "");
+            .replace("dgpu_tgp_user_set = false\n", "")
+            .replace("gaming_target = \"max\"\nllm_target = \"max-llm\"\n", "");
         assert_eq!(without_additions, original);
         assert_eq!(dir.names(), ["config.toml"]);
     }

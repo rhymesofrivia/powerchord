@@ -53,12 +53,24 @@ pub enum UsbOffCharging {
     Limit30,
 }
 
+fn default_gaming_target() -> ChordId {
+    ChordId::Max
+}
+
+fn default_llm_target() -> ChordId {
+    ChordId::MaxLlm
+}
+
 /// Automatic chord switching rules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationConfig {
     pub auto_low_on_battery: bool,
     pub auto_max_on_gaming: bool,
     pub auto_max_llm_on_llm: bool,
+    #[serde(default = "default_gaming_target")]
+    pub gaming_target: ChordId,
+    #[serde(default = "default_llm_target")]
+    pub llm_target: ChordId,
 }
 
 impl Default for AutomationConfig {
@@ -67,6 +79,8 @@ impl Default for AutomationConfig {
             auto_low_on_battery: true,
             auto_max_on_gaming: true,
             auto_max_llm_on_llm: true,
+            gaming_target: default_gaming_target(),
+            llm_target: default_llm_target(),
         }
     }
 }

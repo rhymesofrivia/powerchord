@@ -1,7 +1,8 @@
 <script lang="ts">
   import { batteryInfo } from "../hardware";
   import { api } from "../api";
-  import { gpuName, power, type SettingsProps } from "../display";
+  import { gpuName, power, profiles, type SettingsProps } from "../display";
+  import type { AutomationConfig, ChordId } from "../types";
   import ToggleSwitch from "./ToggleSwitch.svelte";
   import Segments from "./Segments.svelte";
   let { snapshot, locked, write }: SettingsProps = $props();
@@ -11,11 +12,15 @@
     sim = $derived(snapshot.sim),
     c = $derived(snapshot.capabilities);
   const asleep = $derived(t.dgpu_power_state === "d3-cold");
-  const rules = {
-    auto_low_on_battery: "Pilde otomatik Düşük mod",
-    auto_max_on_gaming: "Oyun algılandığında Unleashed profili",
-    auto_max_llm_on_llm: "Yerel LLM algılandığında Verimli Yüksek",
-  };
+  const saveAutomation = (patch: Partial<AutomationConfig>) =>
+    write(() =>
+      api.setAutomation({
+        ...auto,
+        gaming_target: auto.gaming_target ?? "max",
+        llm_target: auto.llm_target ?? "max-llm",
+        ...patch,
+      }),
+    );
   const ports = $derived(
     c.dgpu_wired_outputs.filter((port) =>
       t.dgpu_wake_reasons.some((reason) => reason.includes(port)),
@@ -45,15 +50,50 @@
           </div>
         {/if}
       {/each}
-      {#each Object.keys(rules) as key}
-        <ToggleSwitch
-          label={rules[key as keyof typeof rules]}
-          checked={auto[key as keyof typeof auto]}
-          disabled={locked}
-          onchange={(v) =>
-            write(() => api.setAutomation({ ...auto, [key]: v }))}
-        />
-      {/each}
+      <ToggleSwitch
+        label="Pilde otomatik Düşük mod"
+        checked={auto.auto_low_on_battery}
+        disabled={locked}
+        onchange={(v) => saveAutomation({ auto_low_on_battery: v })}
+      />
+      <ToggleSwitch
+        label="Oyun algılandığında profil değiştir"
+        checked={auto.auto_max_on_gaming}
+        disabled={locked}
+        onchange={(v) => saveAutomation({ auto_max_on_gaming: v })}
+      />
+      {#if auto.auto_max_on_gaming}
+        <label class="row">
+          Oyun profili
+          <select
+            disabled={locked}
+            value={auto.gaming_target ?? "max"}
+            onchange={(e) =>
+              saveAutomation({ gaming_target: e.currentTarget.value as ChordId })}
+          >
+            {#each Object.entries(profiles) as [value, name]}<option {value}>{name}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <ToggleSwitch
+        label="Yerel LLM algılandığında profil değiştir"
+        checked={auto.auto_max_llm_on_llm}
+        disabled={locked}
+        onchange={(v) => saveAutomation({ auto_max_llm_on_llm: v })}
+      />
+      {#if auto.auto_max_llm_on_llm}
+        <label class="row">
+          Yerel LLM profili
+          <select
+            disabled={locked}
+            value={auto.llm_target ?? "max-llm"}
+            onchange={(e) =>
+              saveAutomation({ llm_target: e.currentTarget.value as ChordId })}
+          >
+            {#each Object.entries(profiles) as [value, name]}<option {value}>{name}</option>{/each}
+          </select>
+        </label>
+      {/if}
     </section>
     {#if c.has_dgpu}
       <section class="box">

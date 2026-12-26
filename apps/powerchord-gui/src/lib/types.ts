@@ -70,6 +70,8 @@ export interface AutomationConfig {
   auto_low_on_battery: boolean;
   auto_max_on_gaming: boolean;
   auto_max_llm_on_llm: boolean;
+  gaming_target?: ChordId;
+  llm_target?: ChordId;
 }
 
 export interface KeyboardConfig {

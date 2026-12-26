@@ -23,11 +23,11 @@ impl Rule {
         }
     }
 
-    fn chord(self) -> ChordId {
+    fn chord(self, config: &AutomationConfig) -> ChordId {
         match self {
             Self::Battery => ChordId::Low,
-            Self::Gaming => ChordId::Max,
-            Self::LocalLlm => ChordId::MaxLlm,
+            Self::Gaming => config.gaming_target,
+            Self::LocalLlm => config.llm_target,
         }
     }
 }
@@ -67,7 +67,11 @@ impl ActiveRules {
         } else {
             (self.workload, battery)
         };
-        [first, second].into_iter().flatten().find(|rule| rule.is_enabled(config)).map(Rule::chord)
+        [first, second]
+            .into_iter()
+            .flatten()
+            .find(|rule| rule.is_enabled(config))
+            .map(|rule| rule.chord(config))
     }
 }
 
@@ -81,6 +85,7 @@ mod tests {
             auto_low_on_battery: true,
             auto_max_on_gaming: true,
             auto_max_llm_on_llm: true,
+            ..AutomationConfig::default()
         };
         let mut rules = ActiveRules::default();
         assert_eq!(rules.chord(&config), None);
@@ -99,5 +104,19 @@ mod tests {
         assert_eq!(rules.chord(&config), Some(ChordId::Max));
         rules.clear();
         assert_eq!(rules.chord(&config), None);
+    }
+
+    #[test]
+    fn custom_gaming_and_llm_targets_are_honored() {
+        let config = AutomationConfig {
+            gaming_target: ChordId::MaxLlm,
+            llm_target: ChordId::Medium,
+            ..AutomationConfig::default()
+        };
+        let mut rules = ActiveRules::default();
+        rules.set_workload(Some(Rule::Gaming));
+        assert_eq!(rules.chord(&config), Some(ChordId::MaxLlm));
+        rules.set_workload(Some(Rule::LocalLlm));
+        assert_eq!(rules.chord(&config), Some(ChordId::Medium));
     }
 }
