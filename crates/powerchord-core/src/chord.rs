@@ -236,7 +236,7 @@ impl ChordProfile {
                 id,
                 cpu_epp: CpuEpp::BalancePower,
                 cpu_boost: false,
-                platform_profile: PlatformProfile::Balanced,
+                platform_profile: PlatformProfile::BalancedPerformance,
                 dgpu_policy: DgpuPolicy::Active,
                 dgpu_tgp_limit_w: 90,
                 dgpu_tgp_user_set: false,
