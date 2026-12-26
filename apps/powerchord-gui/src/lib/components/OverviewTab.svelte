@@ -20,7 +20,15 @@
   const battery = $derived(batteryInfo(snapshot));
   const limit = $derived(gpuLimit(snapshot).observed);
   const asleep = $derived(t.dgpu_power_state === "d3-cold");
-  const warning = $derived(t.warnings.find((w) => !/^salt[- ]okunur/i.test(w)));
+  const isExternalDisplayWarning = (w: string) =>
+    w.includes("bağlantısı") || w.includes("takılı");
+  const warning = $derived(
+    t.warnings.find(
+      (w) =>
+        !/^salt[- ]okunur/i.test(w) &&
+        (snapshot.active_chord === "low" || !isExternalDisplayWarning(w)),
+    ),
+  );
   const devices = $derived(
     (["cpu", "gpu"] as const).map((key) => {
       const gpu = key === "gpu",
@@ -64,7 +72,7 @@
   </div>
   {#if warning}<div class="notice between">
       <span>
-        {warning.includes("bağlantısı") || warning.includes("takılı")
+        {isExternalDisplayWarning(warning)
           ? "Harici ekran, ekran kartını uyanık tutuyor."
           : warning}
       </span><button onclick={inspect}>İncele</button>
