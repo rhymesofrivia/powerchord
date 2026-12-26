@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::chord::ChordId;
 use crate::config::PowerChordConfig;
 use crate::device::{DeviceCapabilities, DeviceInfo};
+use crate::sensors::SensorTelemetry;
 
 /// Reported runtime power state for the discrete GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +113,10 @@ pub struct TelemetrySnapshot {
     pub on_ac_power: bool,
     pub active_refresh_hz: u16,
     pub warnings: Vec<String>,
+    /// Validity, source and age of the readings above, plus the individual channels. `None` when
+    /// talking to a daemon that predates it. The plain fields above are 0 when a value is unknown.
+    #[serde(default)]
+    pub sensors: Option<SensorTelemetry>,
 }
 
 /// Full serialized snapshot returned by daemon IPC and Tauri commands.

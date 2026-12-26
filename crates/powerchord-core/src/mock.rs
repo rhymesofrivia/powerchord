@@ -4,7 +4,9 @@ use crate::backend::{CoreError, HardwareBackend};
 use crate::chord::{ChordId, ChordProfile, DgpuPolicy, FanMode};
 use crate::config::{AutomationConfig, KeyboardConfig, PowerChordConfig, ThemeId, UsbOffCharging};
 use crate::device::{DeviceCapabilities, DeviceInfo};
+use crate::cooling::{FanControlState, FanControlStatus};
 use crate::fan::{FanCurve, FanCurveState};
+use crate::sensors::{SampleStatus, SensorSample, SensorTelemetry};
 use crate::telemetry::{
     DgpuPowerState, DgpuProcess, MockWorkload, SimScenarioState, SystemSnapshot, TelemetrySnapshot,
 };
@@ -252,6 +254,33 @@ impl MockNitro16Backend {
         raw.clamp(7.5, 95.0)
     }
 
+    /// Sensor section with everything marked as coming from the simulation.
+    fn simulated_sensors(&self) -> SensorTelemetry {
+        let sample = |value: f32| SensorSample::valid(value.round(), "simulation");
+        let fan = |rpm: f32, pct: u8| SensorSample {
+            percent: Some(pct),
+            ..sample(rpm)
+        };
+        SensorTelemetry {
+            cpu_temp: sample(self.cpu_temp_c),
+            gpu_temp: match self.dgpu_power_state {
+                DgpuPowerState::D0Active => sample(self.gpu_temp_c),
+                DgpuPowerState::D3Cold => SensorSample::unavailable(SampleStatus::Suspended),
+            },
+            cpu_fan: fan(self.cpu_fan_rpm, self.cpu_fan_pct),
+            gpu_fan: fan(self.gpu_fan_rpm, self.gpu_fan_pct),
+            readings: Vec::new(),
+            fan_control: FanControlStatus {
+                state: match self.config.active_profile().fan_mode {
+                    FanMode::Auto => FanControlState::Firmware,
+                    FanMode::Max => FanControlState::Max,
+                    FanMode::Custom => FanControlState::Custom,
+                },
+                ..FanControlStatus::default()
+            },
+        }
+    }
+
     fn compute_fan_targets(&mut self) -> (u8, u8) {
         let profile = self.config.active_profile().clone();
         match profile.fan_mode {
@@ -431,6 +460,7 @@ impl HardwareBackend for MockNitro16Backend {
                 on_ac_power: self.sim.on_ac_power,
                 active_refresh_hz: self.config.active_profile().display_refresh_hz,
                 warnings: self.warnings.clone(),
+                sensors: Some(self.simulated_sensors()),
             },
             sim: self.sim.clone(),
             backend_name: "MockNitro16Backend".to_string(),

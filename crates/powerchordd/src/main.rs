@@ -2,13 +2,14 @@ mod dbus_bridge;
 
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
 use powerchord_core::{
-    HardwareBackend, LinuxStandardBackend, MockNitro16Backend, PowerChordConfig,
+    FanRestoreOutcome, HardwareBackend, LinuxStandardBackend, MockNitro16Backend, PowerChordConfig,
 };
 use powerchord_ipc::{default_daemon_socket_path, IpcRequest, IpcResponse};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -53,6 +54,11 @@ struct Args {
     /// Override TOML configuration file path.
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// Return the fans to firmware control and exit. For recovery after a crashed daemon. Does
+    /// nothing on machines without a supported fan interface.
+    #[arg(long, default_value_t = false, conflicts_with_all = ["mock", "read_only", "backend"])]
+    restore_firmware_fans: bool,
 }
 
 type SharedBackend = Arc<Mutex<Box<dyn HardwareBackend>>>;
@@ -166,6 +172,48 @@ async fn handle_client(stream: UnixStream, backend: SharedBackend, daemon_uid: u
     }
 }
 
+/// `--restore-firmware-fans`: independent of configuration, socket and running services.
+fn restore_fans_and_exit() -> ExitCode {
+    for attempt in 1..=5 {
+        match powerchord_core::restore_firmware_fans(Path::new("/sys")) {
+            Ok(FanRestoreOutcome::NoInterface) => {
+                info!("no supported fan interface, nothing to restore");
+                return ExitCode::SUCCESS;
+            }
+            Ok(FanRestoreOutcome::Restored { provider }) => {
+                info!(provider, "fans returned to firmware control");
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                error!(attempt, "failed to return fans to firmware control: {err}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+    ExitCode::FAILURE
+}
+
+/// Restores hardware state while this process still owns the backend, so that the result does not
+/// depend on which task drops the last reference. Returns whether that succeeded.
+async fn shut_down_backend(backend: &SharedBackend) -> bool {
+    for attempt in 1..=5 {
+        {
+            let mut backend = backend.lock().await;
+            match backend.shutdown() {
+                Ok(()) => {
+                    let sensors = backend.snapshot().telemetry.sensors;
+                    let fans = sensors.map(|s| s.fan_control.state);
+                    info!(?fans, "backend shut down");
+                    return true;
+                }
+                Err(err) => error!(attempt, "failed to restore hardware state: {err}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
+}
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -178,17 +226,26 @@ async fn shutdown_signal() {
             sig.recv().await;
         }
     };
+    // A closed terminal must not leave manual fan speeds behind.
+    #[cfg(unix)]
+    let hangup = async {
+        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+        {
+            sig.recv().await;
+        }
+    };
     #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    let (terminate, hangup) = (std::future::pending::<()>(), std::future::pending::<()>());
 
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+        _ = hangup => {},
     }
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -197,6 +254,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
+    if args.restore_firmware_fans {
+        return Ok(restore_fans_and_exit());
+    }
     let socket_path = args.socket.unwrap_or_else(default_daemon_socket_path);
     let config_path = args
         .config
@@ -283,7 +343,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let ticker_backend = Arc::clone(&backend);
-    let ticker = tokio::spawn(async move {
+    let mut ticker = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
         loop {
             interval.tick().await;
@@ -294,11 +354,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
+    let mut exit_code = ExitCode::SUCCESS;
 
     loop {
         tokio::select! {
             _ = &mut shutdown => {
                 info!("shutdown signal received, stopping powerchordd");
+                break;
+            }
+            // Without ticks nothing follows the temperatures any more. Restore and let the service
+            // manager restart us.
+            result = &mut ticker => {
+                error!("control loop stopped unexpectedly: {result:?}");
+                exit_code = ExitCode::FAILURE;
                 break;
             }
             accepted = listener.accept() => {
@@ -316,7 +384,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     ticker.abort();
+    if !shut_down_backend(&backend).await {
+        exit_code = ExitCode::FAILURE;
+    }
     let _ = fs::remove_file(&socket_path);
-    info!("powerchordd exited cleanly");
-    Ok(())
+    info!("powerchordd exited");
+    Ok(exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RESTORE: &str = "--restore-firmware-fans";
+
+    #[test]
+    fn fan_restore_flag_is_exclusive_with_modes_that_must_not_write() {
+        assert!(Args::try_parse_from(["powerchordd", RESTORE]).is_ok());
+        for other in ["--mock", "--read-only", "--backend=mock"] {
+            for args in [[RESTORE, other], [other, RESTORE]] {
+                let args = ["powerchordd"].into_iter().chain(args);
+                assert!(Args::try_parse_from(args).is_err(), "{other}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_unit_restores_fans_after_the_daemon_died() {
+        let unit = include_str!("../../../packaging/systemd/powerchordd.service");
+        assert!(unit.contains("\nExecStopPost=/usr/bin/powerchordd --restore-firmware-fans\n"));
+    }
 }

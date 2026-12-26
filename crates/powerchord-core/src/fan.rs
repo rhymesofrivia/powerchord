@@ -151,6 +151,25 @@ impl FanCurve {
     }
 }
 
+/// Target duty per fan. `None` leaves that fan to the firmware, which is not the same as 0 %.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FanCommand {
+    pub cpu: Option<u8>,
+    pub gpu: Option<u8>,
+}
+
+impl FanCommand {
+    /// The firmware controls every fan.
+    pub const FIRMWARE: Self = Self {
+        cpu: None,
+        gpu: None,
+    };
+    pub const MAX: Self = Self {
+        cpu: Some(100),
+        gpu: Some(100),
+    };
+}
+
 /// Stateful evaluator applying cooling hysteresis to a `FanCurve`.
 #[derive(Debug, Clone, Default)]
 pub struct FanCurveState {

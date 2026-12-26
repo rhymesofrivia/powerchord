@@ -1,3 +1,5 @@
+mod diagnostics;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
@@ -26,6 +28,12 @@ enum Command {
     /// Show current system telemetry, mode, and dGPU guard status.
     Status {
         /// Output raw JSON snapshot.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read all temperature and fan sensors once, without the daemon and without writing anything.
+    Diagnostics {
+        /// Output the report as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -196,8 +204,8 @@ fn print_snapshot(snap: &SystemSnapshot) {
         if snap.read_only { " [salt-okunur]" } else { "" }
     );
     println!(
-        "  CPU           : {:.1} °C  |  Yük {:.0}%  |  EPP {}  |  Boost {}",
-        t.cpu_temp_c,
+        "  CPU           : {}  |  Yük {:.0}%  |  EPP {}  |  Boost {}",
+        diagnostics::cpu_temp_summary(t),
         t.cpu_usage_pct,
         profile.cpu_epp,
         if profile.cpu_boost { "açık" } else { "kapalı" }
@@ -218,8 +226,9 @@ fn print_snapshot(snap: &SystemSnapshot) {
         );
     }
     println!(
-        "  Fanlar        : Mod {}  |  CPU {} RPM ({}%)  |  GPU {} RPM ({}%)",
-        profile.fan_mode, t.cpu_fan_rpm, t.cpu_fan_pct, t.gpu_fan_rpm, t.gpu_fan_pct
+        "  Fanlar        : Mod {}  |  {}",
+        profile.fan_mode,
+        diagnostics::fan_summary(t)
     );
     println!(
         "  Pil           : {:.0}%  |  {}  |  {:.1} W  |  Kalan: {}",
@@ -336,6 +345,7 @@ fn main() -> ExitCode {
                 thread::sleep(Duration::from_millis(1500));
             }
         }
+        Command::Diagnostics { json } => return diagnostics::run(json),
         Command::Status { json } => (IpcRequest::GetSnapshot, json),
         Command::Mode { mode } => (
             IpcRequest::SetChord {

@@ -30,6 +30,12 @@ pub trait HardwareBackend: Send {
     /// Advances backend telemetry/physics/automation by one 1-second step.
     fn tick(&mut self);
 
+    /// Returns hardware to a safe state before the process exits. Idempotent. The backend writes
+    /// nothing to the restored controls afterwards.
+    fn shutdown(&mut self) -> Result<(), CoreError> {
+        Ok(())
+    }
+
     fn set_chord(&mut self, chord: ChordId) -> Result<(), CoreError>;
     fn set_fan_mode(&mut self, mode: FanMode) -> Result<(), CoreError>;
     fn set_dgpu_tgp_limit(&mut self, watts: u16) -> Result<(), CoreError>;

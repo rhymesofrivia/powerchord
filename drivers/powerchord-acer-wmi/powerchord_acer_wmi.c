@@ -47,6 +47,7 @@
 #include <linux/units.h>
 #include <linux/bitfield.h>
 #include <linux/bitmap.h>
+#include <linux/mutex.h>
 #include <linux/delay.h>
 
 #include <linux/version.h>
@@ -1881,6 +1882,9 @@ static int WMID_gaming_get_sys_info(u32 command, u64 *out)
     return 0;
 }
 
+static int cpu_fan_speed;
+static int gpu_fan_speed;
+
 static void WMID_gaming_set_fan_mode(u8 fan_mode)
 {
     /* fan_mode = 1 is used for auto, fan_mode = 2 used for turbo*/
@@ -1899,7 +1903,10 @@ static void WMID_gaming_set_fan_mode(u8 fan_mode)
         gpu_fan_config1 |= fan_mode << (2 * i + 2);
     for (i = 0; i < quirks->gpu_fans; ++i)
         gpu_fan_config1 |= fan_mode << (2 * i + 6);
-    WMID_gaming_set_u64(gpu_fan_config2 | gpu_fan_config1 << 16, ACER_CAP_TURBO_FAN);
+    if (ACPI_FAILURE(WMID_gaming_set_u64(gpu_fan_config2 | gpu_fan_config1 << 16, ACER_CAP_TURBO_FAN)))
+        return;
+    /* Keep the fan_speed attribute truthful: 100,100 is turbo and 0,0 is auto. */
+    cpu_fan_speed = gpu_fan_speed = fan_mode == 2 ? 100 : 0;
 }
 
 static int WMID_gaming_set_misc_setting(enum acer_wmi_gaming_misc_setting setting, u8 value)
@@ -2448,6 +2455,11 @@ static int acer_predator_state_update(int value);
 
 static acpi_status acer_predator_state_restore(int value);
 
+static void acer_clear_saved_fan_speeds(void);
+
+/* Serializes fan_speed writes with the save/restore on AC events. */
+static DEFINE_MUTEX(acer_fan_lock);
+
 static acpi_status battery_health_set(u8 function, u8 function_status);
 
 static const struct platform_profile_ops acer_predator_v4_platform_profile_ops = {
@@ -2930,6 +2942,7 @@ static void acer_wmi_notify(union acpi_object *obj, void *context)
     case WMID_AC_EVENT:
         if (has_cap(ACER_CAP_PREDATOR_SENSE))
         {
+            mutex_lock(&acer_fan_lock);
             if (return_value.key_num == 0)
             {
                 /* store the current state when it is connected to AC*/
@@ -2948,6 +2961,7 @@ static void acer_wmi_notify(union acpi_object *obj, void *context)
             {
                 pr_info("Unknown key number - %d\n", return_value.key_num);
             }
+            mutex_unlock(&acer_fan_lock);
         }
         break;
     case WMID_BATTERY_BOOST_EVENT:
@@ -3437,9 +3451,6 @@ static ssize_t preadtor_battery_calibration_store(struct device *dev,
 /*
  * FAN CONTROLS
  */
-static int cpu_fan_speed = 0;
-static int gpu_fan_speed = 0;
-
 static u64 fan_val_calc(int percentage, int fan_index)
 {
     return (((percentage * 25600) / 100) & 0xFF00) + fan_index;
@@ -3595,7 +3606,17 @@ static ssize_t predator_fan_speed_store(struct device *dev,
         return -EINVAL;
     }
 
-    acpi_status status = acer_set_fan_speed(t_cpu_fan_speed, t_gpu_fan_speed);
+    acpi_status status;
+
+    mutex_lock(&acer_fan_lock);
+    /*
+     * Auto means nobody controls the fans any more. Forget manual speeds saved for the other
+     * power source, or the next AC event would bring them back.
+     */
+    if (t_cpu_fan_speed == 0 && t_gpu_fan_speed == 0)
+        acer_clear_saved_fan_speeds();
+    status = acer_set_fan_speed(t_cpu_fan_speed, t_gpu_fan_speed);
+    mutex_unlock(&acer_fan_lock);
     if (ACPI_FAILURE(status))
     {
         return -ENODEV;
@@ -3622,6 +3643,14 @@ struct power_states
 static struct power_states current_states = {
     .battery_state = {0, 0, ACER_PREDATOR_V4_THERMAL_PROFILE_ECO},
     .ac_state = {0, 0, ACER_PREDATOR_V4_THERMAL_PROFILE_BALANCED}};
+
+static void acer_clear_saved_fan_speeds(void)
+{
+    current_states.battery_state.cpu_fan_speed = 0;
+    current_states.battery_state.gpu_fan_speed = 0;
+    current_states.ac_state.cpu_fan_speed = 0;
+    current_states.ac_state.gpu_fan_speed = 0;
+}
 
 static int acer_predator_state_update(int value)
 {
@@ -3719,6 +3748,9 @@ static int acer_predator_state_load(void)
         pr_info("State file not found, loading defaults\n");
     }
 
+    /* Manual fan speeds need a running controller, so never restore them from the file. */
+    acer_clear_saved_fan_speeds();
+
     /* Always proceed to restore state based on power source */
     status = WMI_gaming_execute_u64(
         ACER_WMID_GET_GAMING_SYS_INFO_METHODID,
@@ -3763,7 +3795,7 @@ static int acer_predator_state_save(void)
     }
 
     file = filp_open(STATE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (!file)
+    if (IS_ERR(file))
     {
         pr_info("state_access - Error opening file\n");
         return -1;
@@ -3773,7 +3805,6 @@ static int acer_predator_state_save(void)
     if (len < 0)
     {
         pr_info("state_access - Error writing to file: %ld\n", len);
-        filp_close(file, NULL);
     }
 
     filp_close(file, NULL);
@@ -4351,7 +4382,7 @@ static int four_zone_kb_state_save(void)
     four_zone_kb_state_update();
 
     file = filp_open(KB_STATE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (!file)
+    if (IS_ERR(file))
     {
         pr_err("kb_state_access - Error opening file\n");
         return -1;
@@ -4361,7 +4392,6 @@ static int four_zone_kb_state_save(void)
     if (len < 0)
     {
         pr_err("kb_state_access - Error writing to file: %ld\n", len);
-        filp_close(file, NULL);
     }
 
     filp_close(file, NULL);
@@ -4537,11 +4567,20 @@ static void acer_platform_remove(struct platform_device *device)
     if (has_cap(ACER_CAP_PREDATOR_SENSE) && !has_cap(ACER_CAP_NITRO_SENSE_V4))
     {
         sysfs_remove_group(&device->dev.kobj, &preadtor_sense_attr_group);
-        acer_predator_state_save();
     }
     if (has_cap(ACER_CAP_PREDATOR_SENSE) && has_cap(ACER_CAP_NITRO_SENSE_V4))
-    {
         sysfs_remove_group(&device->dev.kobj, &nitro_sense_v4_attr_group);
+    if (has_cap(ACER_CAP_NITRO_SENSE) && !has_cap(ACER_CAP_NITRO_SENSE_V4))
+        sysfs_remove_group(&device->dev.kobj, &nitro_sense_attr_group);
+    /* fan_speed is gone, so nobody can set or correct a manual speed any more. */
+    if (has_cap(ACER_CAP_PREDATOR_SENSE) || has_cap(ACER_CAP_NITRO_SENSE))
+    {
+        acer_clear_saved_fan_speeds();
+        if (ACPI_FAILURE(acer_set_fan_speed(0, 0)))
+            pr_err("Could not return the fans to automatic control\n");
+    }
+    if (has_cap(ACER_CAP_PREDATOR_SENSE))
+    {
         acer_predator_state_save();
     }
     if (quirks->four_zone_kb)

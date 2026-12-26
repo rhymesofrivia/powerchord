@@ -6,6 +6,8 @@ Conflicts=power-profiles-daemon.service damx-daemon.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/powerchordd --backend linux
+# Also runs after SIGKILL, abort or OOM, where the daemon cannot restore the fans itself.
+ExecStopPost=/usr/bin/powerchordd --restore-firmware-fans
 Restart=on-failure
 RestartSec=3
 RuntimeDirectory=powerchord
