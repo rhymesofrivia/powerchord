@@ -17,7 +17,7 @@ sudo powerchordd --restore-firmware-fans
 
 Review `drivers/powerchord-acer-wmi/powerchord_acer_wmi.c` first. The changes concern saved fan speeds, unloading and two error paths.
 
-- [ ] `sudo ./scripts/install-acer-driver.sh` builds and loads it. `--rollback` brings back the previous module.
+- [x] `sudo ./scripts/install-acer-driver.sh` builds and loads it. `--rollback` brings back the previous module. *(AN16-41: built with `LLVM=1`, 0 warnings, MOK-signed and loaded on `7.4.0-5-cachyos`; `--rollback` tested via simulation only.)*
 - [ ] Set the fans to 60%, then plug and unplug AC with the daemon stopped. The fans must not return to a fixed speed.
 - [ ] Unloading the module returns the fans to automatic.
 

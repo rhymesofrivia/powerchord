@@ -40,14 +40,14 @@ Sağ üstte **Simülasyon** yazısını görmelisin. Son komut, sistem servisi a
 
 ## Varsayılan profiller
 
-| Profil | CLI | Önerilen GPU sınırı | Ekran |
-| --- | --- | ---: | ---: |
-| Düşük | `low` | 45 W | 60 Hz |
-| Orta | `medium` | 70 W | 165 Hz |
-| Verimli Yüksek | `max-llm` | 90 W | 165 Hz |
-| Unleashed | `max` | 140 W | 165 Hz |
+| Profil | CLI | GPU hedefi | Ekran |
+| --- | --- | --- | ---: |
+| Düşük | `low` | Uyku (D3cold) | 60 Hz |
+| Orta | `medium` | Serin denge (~%62 azami saat, ~75 °C) | 165 Hz |
+| Verimli Yüksek | `max-llm` | Verimli tavan (~%80 azami saat, ≤86 °C) | 165 Hz |
+| Unleashed | `max` | Serbest (firmware tavanı) | 165 Hz |
 
-Tablo referans cihazın değerlerini gösterir. Sen bir sınır seçene kadar GPU cihaz yazılımının varsayılanında kalır ve yalnızca GPU’nun kabul ettiği değerler uygulanır. Örneğin yerel bir dil modeli için **Verimli Yüksek** profilini seçip `powerchord tgp 90` çalıştırabilirsin. İstenen yenileme hızını desteklemeyen ekran mevcut modunda kalır. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
+Doğrudan Watt sınırı destekleyen GPU’larda `powerchord tgp <W>` ile açık bir sınır verebilirsin (`default` ile temizlenir). Watt yazımı kilitli mobil VBIOS GPU’larda PowerChord canlı Watt ve aktif firmware tavanını gösterir, yukarıdaki oransal saat/sıcaklık dengelemesini otomatik uygular — uyuyan GPU’yu asla uyandırmaz ve kapanışta sıfırlar. **Pil & GPU** sekmesinden **Oyun** ve **Yerel LLM** algılandığında hangi profile geçileceğini seçebilirsin. Acer Nitro v4 dizüstü bilgisayarlarda fiziksel mod tuşu **Orta → Verimli Yüksek → Unleashed** arasında LED renkleriyle (`sarı → kırmızı → mor`) senkronize geçiş yapar. İstenen yenileme hızını desteklemeyen ekran mevcut modunda kalır. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
 
 Ayarları değiştirmek için etkin bir yerel oturum gerekir. SSH üzerinden `sudo` kullan.
 
@@ -57,4 +57,4 @@ Ayarları değiştirmek için etkin bir yerel oturum gerekir. SSH üzerinden `su
 - [Simülasyon, salt okunur donanım kontrolü ve sorun giderme](docs/GUIDE.md)
 - [Mimari](docs/ARCHITECTURE.md) · [Katkı rehberi](CONTRIBUTING.md) · [Güvenlik bildirimi](SECURITY.md)
 
-[Rust çalışma alanında](Cargo.toml) `MIT OR Apache-2.0` belirtiliyor. [Acer WMI sürücüsü](drivers/powerchord-acer-wmi/powerchord_acer_wmi.c) kendi `GPL-2.0-or-later` bildirimi ve kaynak atıflarıyla geliyor.
+[Rust çalışma alanı](Cargo.toml) [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) lisanslıdır. [Acer WMI sürücüsü](drivers/powerchord-acer-wmi/powerchord_acer_wmi.c) kendi [GPL-2.0-or-later lisansı](drivers/powerchord-acer-wmi/LICENSE) ve kaynak atıflarıyla geliyor.

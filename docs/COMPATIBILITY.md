@@ -3,7 +3,7 @@
 Record each feature separately. A model can report temperatures while leaving
 fan control to firmware. A passing build alone says nothing about that control.
 
-**Initial hardware checks were performed on an Acer Nitro 16 AN16-41** (CachyOS / Kernel 7.4.0-5-cachyos / KDE Plasma Wayland / NVIDIA 620.85.02) at `aeee598` with the **pre-PR#2** `powerchord-acer-wmi` DKMS driver still loaded. The updated driver in `drivers/powerchord-acer-wmi/`, `SIGKILL` recovery and suspend/resume with a custom curve have not yet been exercised on physical hardware. Earlier Phases 6 to 9 development was tested read-only on a Lenovo laptop against temporary sysfs trees and simulated drivers.
+**Initial hardware checks were performed on an Acer Nitro 16 AN16-41** (CachyOS / Kernel 7.4.0-5-cachyos / KDE Plasma Wayland / NVIDIA 620.85.02). The updated `powerchord-acer-wmi` DKMS driver (with `acer_fan_lock`, `IS_ERR` fix, unload restore, and `KEY_PROG4` mode-key forwarding) is built with `LLVM=1` (0 warnings) and loaded. `SIGKILL` recovery and suspend/resume with a custom curve have not yet been exercised on physical hardware. Earlier Phases 6 to 9 development was tested read-only on a Lenovo laptop against temporary sysfs trees and simulated drivers.
 
 | Area | Evidence | Next check |
 | --- | --- | --- |
@@ -61,6 +61,8 @@ Use one of **untested**, **simulated**, **fixture**, **observed**, **write verif
 | aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | GPU TGP limit (range 5–140 W read, current limit N/A, mobile VBIOS write unsupported) | unsupported | n/a |
 | aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | `eDP-1` refresh switch 165.002 -> 60.025 -> 165.002 Hz preserving `HDMI-A-2`, resolution and scale 1.15 | write verified | yes (165.002 Hz) |
 | aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 | KDE Plasma Wayland | `BAT1` charge-based Wh (90.61 design / 66.44 full, ~73.3% health) & `scope=Device` headset filter | observed | nothing written |
+| 45c15af | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / updated DKMS | KDE Plasma Wayland | Updated `powerchord-acer-wmi` (`LLVM=1`, 0 warnings) installed & loaded; hardware mode key (`KEY_PROG4`) cycles `Orta → Verimli Yüksek → Unleashed` with synced EC LEDs (yellow / red / purple) | write verified | n/a |
+| 42a125f | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | `powerchord gpu-reset-clocks` cleared stale 1125 MHz lock (33.1 W → 98.7 W at 98% load) | write verified | yes |
 
 Omit serial numbers, machine IDs, usernames, absolute personal paths, process
 lists and raw configuration dumps. Review attachments before sharing.

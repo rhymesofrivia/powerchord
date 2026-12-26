@@ -2,7 +2,10 @@
 Type=Application
 Name=PowerChord
 Comment=Manage laptop power profiles and cooling
+Comment[tr]=Dizüstü güç profilleri, fan ve hibrit GPU yönetimi
+Keywords=power;fan;gpu;battery;thermal;profile;nitro;
 Exec=/usr/bin/powerchord-gui
 Icon=powerchord
+StartupWMClass=powerchord-gui
 Terminal=false
 Categories=System;Settings;HardwareSettings;

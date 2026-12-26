@@ -94,14 +94,14 @@ exec powerchord-gui --minimized
 
 ## Profile defaults
 
-| Desktop | CLI mode | Suggested GPU limit | Panel |
-| --- | --- | ---: | ---: |
-| Düşük | `low` | 45 W | 60 Hz |
-| Orta | `medium` | 70 W | 165 Hz |
-| Verimli Yüksek | `max-llm` | 90 W | 165 Hz |
-| Unleashed | `max` | 140 W | 165 Hz |
+| Desktop | CLI mode | GPU target | Panel |
+| --- | --- | --- | ---: |
+| Düşük | `low` | Sleep (D3cold) | 60 Hz |
+| Orta | `medium` | Cool pacing (~62% max clock, ~75 °C) | 165 Hz |
+| Verimli Yüksek | `max-llm` | Efficient cap (~80% max clock, ≤86 °C) | 165 Hz |
+| Unleashed | `max` | Uncapped (firmware ceiling) | 165 Hz |
 
-These are values for the reference laptop. The GPU stays at its firmware default until you choose a limit, and only values your GPU accepts are applied. For a local model with a 90 W budget, select **Verimli Yüksek** and run `powerchord tgp 90`. A panel without the requested rate keeps its current mode. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
+On GPUs that support writable power limits, you can set an explicit wattage with `powerchord tgp <W>` (and `default` to clear). On locked mobile VBIOS GPUs, PowerChord shows the active firmware ceiling alongside live wattage and applies the proportional clock/thermal pacing above automatically — never waking a sleeping GPU, and resetting on shutdown. In **Pil & GPU**, you can pick which profile activates automatically for **Gaming** and **Local LLM** workloads. On Acer Nitro v4 laptops, the physical mode key cycles **Orta → Verimli Yüksek → Unleashed** with synced EC LED colors (`yellow → red → purple`). A panel without the requested rate keeps its current mode. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
 
 ## Going further
 
@@ -112,4 +112,4 @@ These are values for the reference laptop. The GPU stays at its firmware default
 - [Explore the Rust daemon, Unix socket and Tauri/Svelte frontend](docs/ARCHITECTURE.md)
 - [Run tests and contribute hardware reports](CONTRIBUTING.md) · [Report a security concern](SECURITY.md)
 
-The [Rust workspace](Cargo.toml) declares `MIT OR Apache-2.0`. The [Acer WMI driver](drivers/powerchord-acer-wmi/powerchord_acer_wmi.c) carries its own `GPL-2.0-or-later` notice and upstream credits.
+The [Rust workspace](Cargo.toml) is licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). The [Acer WMI driver](drivers/powerchord-acer-wmi/powerchord_acer_wmi.c) carries its own [GPL-2.0-or-later license](drivers/powerchord-acer-wmi/LICENSE) and upstream credits.
