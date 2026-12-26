@@ -49,6 +49,8 @@ pub(super) struct PowerRuntime {
     /// What the shutdown could not restore.
     shutdown_notes: Vec<String>,
     gpu_clock_cap_applied: Option<u32>,
+    gpu_clock_cap_chord: Option<ChordId>,
+    gpu_clock_step_ticks: u8,
     gpu_max_clock_mhz: Option<u32>,
     gpu_clock_state: Option<ControlState>,
     gpu_poll: GpuPoll,
@@ -82,6 +84,8 @@ impl PowerRuntime {
             ownership,
             shutdown_notes: Vec::new(),
             gpu_clock_cap_applied: None,
+            gpu_clock_cap_chord: None,
+            gpu_clock_step_ticks: 0,
             gpu_max_clock_mhz: None,
             gpu_clock_state: None,
             gpu_poll: GpuPoll::default(),
@@ -573,6 +577,8 @@ impl LinuxStandardBackend {
         };
         if result.is_ok() {
             self.power.gpu_clock_cap_applied = None;
+            self.power.gpu_clock_cap_chord = None;
+            self.power.gpu_clock_step_ticks = 0;
             if self.config.active_profile().dgpu_clock_cap_mhz.is_some() {
                 self.config.active_profile_mut().dgpu_clock_cap_mhz = None;
                 self.persist_config();
@@ -585,10 +591,13 @@ impl LinuxStandardBackend {
         })
     }
 
-    /// Reconciles the optional explicit GPU graphics clock cap (MHz) without waking a sleeping GPU.
+    /// Reconciles either an explicit `dgpu_clock_cap_mhz` override or the universal per-profile
+    /// thermal/clock pacing (`Orta`: ~62% / 75 °C, `Verimli Yüksek`: ~80% / ≤86 °C,
+    /// `Unleashed`/`Düşük`: uncapped) without ever waking a sleeping GPU.
     pub(super) fn reconcile_gpu_clock_cap(&mut self) {
         const MIN_GPU_CLOCK_CAP_MHZ: u32 = 600;
         const DEFAULT_MAX_GPU_CLOCK_MHZ: u32 = 3000;
+        const STEP_INTERVAL_TICKS: u8 = 3;
 
         let Some(gpu_identity) = self
             .power
@@ -601,16 +610,66 @@ impl LinuxStandardBackend {
             return;
         };
 
-        let requested = self.config.active_profile().dgpu_clock_cap_mhz;
+        let chord = self.config.active_chord;
+        let explicit = self.config.active_profile().dgpu_clock_cap_mhz;
+        let auto_target = if explicit.is_none() && !self.power.gpu_power.has_control() {
+            profile_clock_target(chord)
+        } else {
+            None
+        };
+        let chord_changed = self.power.gpu_clock_cap_chord != Some(chord);
+        if chord_changed {
+            self.power.gpu_clock_cap_chord = Some(chord);
+            self.power.gpu_clock_step_ticks = STEP_INTERVAL_TICKS;
+        }
         let max_mhz = self.power.gpu_max_clock_mhz.unwrap_or(DEFAULT_MAX_GPU_CLOCK_MHZ);
         let mut state = ControlState::new(control_id::GPU_CLOCK_LIMIT, &gpu_identity, "MHz", "nvml");
-        state.requested = requested.map(ControlValue::from);
         state.range = Some(ControlRange {
             min: i64::from(MIN_GPU_CLOCK_CAP_MHZ),
             max: i64::from(max_mhz.max(MIN_GPU_CLOCK_CAP_MHZ)),
             step: Some(15),
             default: None,
         });
+
+        let requested = if let Some(cap) = explicit {
+            Some((cap, true))
+        } else if let Some(target) = auto_target {
+            if self.gpu_power == GpuPower::Active && self.power.gpu_max_clock_mhz.is_none() {
+                if let Ok((gpu, api)) = self.awake_nvml() {
+                    if let Ok(max) = api.max_graphics_clock_mhz(&gpu.bdf) {
+                        self.power.gpu_max_clock_mhz = Some(max);
+                        state.range = Some(ControlRange {
+                            min: i64::from(MIN_GPU_CLOCK_CAP_MHZ),
+                            max: i64::from(max.max(MIN_GPU_CLOCK_CAP_MHZ)),
+                            step: Some(15),
+                            default: None,
+                        });
+                    }
+                }
+            }
+            if let Some(known_max) = self.power.gpu_max_clock_mhz {
+                if !chord_changed {
+                    self.power.gpu_clock_step_ticks =
+                        self.power.gpu_clock_step_ticks.saturating_add(1);
+                }
+                let prev = if chord_changed { None } else { self.power.gpu_clock_cap_applied };
+                if !chord_changed
+                    && prev.is_some()
+                    && self.power.gpu_clock_step_ticks < STEP_INTERVAL_TICKS
+                {
+                    prev.map(|cap| (cap, false))
+                } else {
+                    self.power.gpu_clock_step_ticks = 0;
+                    let temp = (self.telemetry.gpu_temp_c > 0.0).then_some(self.telemetry.gpu_temp_c);
+                    Some((compute_paced_clock_mhz(known_max, target, prev, temp), false))
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        state.requested = requested.map(|(cap, _)| ControlValue::from(cap));
 
         let state = if self.read_only {
             let (status, reason) = if requested.is_some() {
@@ -662,28 +721,32 @@ impl LinuxStandardBackend {
                         }
                         state.finish(
                             ControlStatus::FirmwareDefault,
-                            Some("otomatik (isteğe bağlı saat tavanı kapalı)".to_string()),
+                            Some("otomatik (saat tavanı yok)".to_string()),
                         )
                     }
                 }
-                Some(cap_mhz) if cap_mhz < MIN_GPU_CLOCK_CAP_MHZ => state.finish(
+                Some((cap_mhz, _)) if cap_mhz < MIN_GPU_CLOCK_CAP_MHZ => state.finish(
                     ControlStatus::Rejected,
                     Some(format!("saat tavanı en az {MIN_GPU_CLOCK_CAP_MHZ} MHz olmalı")),
                 ),
-                Some(cap_mhz) if self.power.gpu_clock_cap_applied == Some(cap_mhz) => {
+                Some((cap_mhz, is_explicit)) if self.power.gpu_clock_cap_applied == Some(cap_mhz) => {
                     state.selected = Some(ControlValue::from(cap_mhz));
                     state.applied = Some(ControlValue::from(cap_mhz));
-                    state.finish(
-                        ControlStatus::Applied,
-                        Some("kesin Watt garantisi değildir; çıkışta sıfırlanır".to_string()),
-                    )
+                    let note = if is_explicit {
+                        "kesin Watt garantisi değildir; çıkışta sıfırlanır"
+                    } else {
+                        profile_clock_note(chord)
+                    };
+                    state.finish(ControlStatus::Applied, Some(note.to_string()))
                 }
-                Some(cap_mhz) => {
+                Some((cap_mhz, is_explicit)) => {
+                    let cached_max = self.power.gpu_max_clock_mhz;
                     let mut discovered_max = None;
                     let mut applied_now = false;
                     let outcome = match self.awake_nvml() {
                         Ok((gpu, api)) => {
-                            if let Ok(max) = api.max_graphics_clock_mhz(&gpu.bdf) {
+                            let max_res = cached_max.or_else(|| api.max_graphics_clock_mhz(&gpu.bdf).ok());
+                            if let Some(max) = max_res {
                                 discovered_max = Some(max);
                                 if cap_mhz > max {
                                     Err((
@@ -739,10 +802,12 @@ impl LinuxStandardBackend {
                             self.power.gpu_clock_cap_applied = Some(cap_mhz);
                             state.selected = Some(ControlValue::from(cap_mhz));
                             state.applied = Some(ControlValue::from(cap_mhz));
-                            state.finish(
-                                ControlStatus::Applied,
-                                Some("kesin Watt garantisi değildir; çıkışta sıfırlanır".to_string()),
-                            )
+                            let note = if is_explicit {
+                                "kesin Watt garantisi değildir; çıkışta sıfırlanır"
+                            } else {
+                                profile_clock_note(chord)
+                            };
+                            state.finish(ControlStatus::Applied, Some(note.to_string()))
                         }
                         Ok(()) => state.finish(ControlStatus::FirmwareDefault, None),
                         Err((status, why)) => state.finish(status, Some(why)),
@@ -1033,6 +1098,59 @@ impl LinuxStandardBackend {
 }
 
 // ---- helpers shared with initial discovery ---------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ProfileClockTarget {
+    /// Percentage of the GPU's own `max_graphics_clock_mhz`.
+    base_pct: u32,
+    /// Temperature ceiling (°C) above which the clock steps down gently.
+    temp_target_c: f32,
+}
+
+fn profile_clock_target(chord: ChordId) -> Option<ProfileClockTarget> {
+    match chord {
+        ChordId::Medium => Some(ProfileClockTarget {
+            base_pct: 62,
+            temp_target_c: 75.0,
+        }),
+        ChordId::MaxLlm => Some(ProfileClockTarget {
+            base_pct: 80,
+            temp_target_c: 84.0,
+        }),
+        ChordId::Low | ChordId::Max => None,
+    }
+}
+
+fn profile_clock_note(chord: ChordId) -> &'static str {
+    match chord {
+        ChordId::Medium => "serin hedef (~75 °C)",
+        ChordId::MaxLlm => "verimli tavan (≤86 °C)",
+        _ => "otomatik (saat tavanı yok)",
+    }
+}
+
+fn round_15(mhz: u32) -> u32 {
+    ((mhz + 7) / 15) * 15
+}
+
+fn compute_paced_clock_mhz(
+    max_mhz: u32,
+    target: ProfileClockTarget,
+    current_cap: Option<u32>,
+    gpu_temp_c: Option<f32>,
+) -> u32 {
+    let min_mhz = 600u32.min(max_mhz);
+    let base_mhz = round_15((max_mhz.saturating_mul(target.base_pct) / 100).clamp(min_mhz, max_mhz));
+    let mut cur = current_cap.unwrap_or(base_mhz).min(base_mhz);
+    if let Some(temp) = gpu_temp_c {
+        if temp >= target.temp_target_c {
+            cur = cur.saturating_sub(45).max(min_mhz);
+        } else if temp <= target.temp_target_c - 4.0 && cur < base_mhz {
+            cur = cur.saturating_add(30).min(base_mhz);
+        }
+    }
+    round_15(cur.clamp(min_mhz, max_mhz))
+}
 
 pub(super) fn dgpu_model_label(gpu: Option<&GpuDevice>) -> String {
     gpu.map_or("Harici GPU Bulunamadı", GpuDevice::model_label).to_string()

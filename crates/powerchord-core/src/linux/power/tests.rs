@@ -1552,16 +1552,17 @@ fn opt_in_gpu_clock_cap_applies_once_resets_on_switch_and_shutdown() {
     let mut profile = b.snapshot().config.profiles[&ChordId::Medium].clone();
     profile.dgpu_clock_cap_mhz = Some(2100);
     b.update_chord_profile(profile.clone()).unwrap();
-    assert_eq!(driver.0.lock().unwrap().clock_locks, vec![(GPU.to_string(), 0, 2100)]);
+    assert_eq!(driver.0.lock().unwrap().clock_locks.last(), Some(&(GPU.to_string(), 0, 2100)));
     let state = control(&b, control_id::GPU_CLOCK_LIMIT);
     assert_eq!(state.status, ControlStatus::Applied);
     assert_eq!(state.applied, Some(ControlValue::Number(2100)));
 
     // Subsequent ticks do not re-issue the clock lock.
+    let locks_before = driver.0.lock().unwrap().clock_locks.len();
     for _ in 0..5 {
         b.tick();
     }
-    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), 1);
+    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), locks_before);
 
     // Switching to another profile without a cap resets locked clocks.
     b.set_chord(ChordId::Max).unwrap();
@@ -1570,7 +1571,7 @@ fn opt_in_gpu_clock_cap_applies_once_resets_on_switch_and_shutdown() {
 
     // Re-applying on Medium and shutting down resets clocks automatically.
     b.set_chord(ChordId::Medium).unwrap();
-    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), 2);
+    assert_eq!(driver.0.lock().unwrap().clock_locks.len(), locks_before + 1);
     b.shutdown().unwrap();
     assert_eq!(driver.0.lock().unwrap().clock_resets, 2);
 }
@@ -1592,4 +1593,51 @@ fn opt_in_gpu_clock_cap_defers_while_gpu_is_suspended_and_applies_on_wake() {
     b.tick();
     assert_eq!(driver.0.lock().unwrap().clock_locks, vec![(GPU.to_string(), 0, 2100)]);
     assert_eq!(control(&b, control_id::GPU_CLOCK_LIMIT).status, ControlStatus::Applied);
+}
+
+#[test]
+fn universal_profile_clock_pacing_scales_per_gpu_and_respects_thermals() {
+    let med = profile_clock_target(ChordId::Medium).unwrap();
+    let eff = profile_clock_target(ChordId::MaxLlm).unwrap();
+    assert!(profile_clock_target(ChordId::Max).is_none());
+    assert!(profile_clock_target(ChordId::Low).is_none());
+
+    // Scales proportionally to each GPU's own max clock (e.g. RTX 3050 vs RTX 4060).
+    let rtx3050_med = compute_paced_clock_mhz(1950, med, None, Some(60.0));
+    let rtx4060_med = compute_paced_clock_mhz(3105, med, None, Some(60.0));
+    assert_eq!(rtx3050_med, 1215);
+    assert_eq!(rtx4060_med, 1920);
+    assert!(rtx4060_med > rtx3050_med);
+
+    // Steps down gently when above target temperature, recovers when cool, never exceeds base.
+    let hot = compute_paced_clock_mhz(3105, med, Some(rtx4060_med), Some(76.0));
+    assert_eq!(hot, rtx4060_med - 45);
+    let cool = compute_paced_clock_mhz(3105, med, Some(hot), Some(70.0));
+    assert_eq!(cool, hot + 30);
+    assert_eq!(compute_paced_clock_mhz(3105, med, Some(rtx4060_med), Some(50.0)), rtx4060_med);
+
+    // Verimli Yüksek caps at ~80% and begins stepping down at 84 °C to stay under 86 °C.
+    let eff_base = compute_paced_clock_mhz(3105, eff, None, Some(70.0));
+    assert_eq!(eff_base, 2490);
+    assert_eq!(compute_paced_clock_mhz(3105, eff, Some(eff_base), Some(85.0)), eff_base - 45);
+}
+
+#[test]
+fn profile_switching_paces_medium_and_max_llm_and_resets_for_max() {
+    let (t, _) = nvidia_tree("e2e-auto-pace", "active");
+    let driver = FakeDriver::default().with_gpu(&t, GPU, 5, 140, 80);
+    driver.update(GPU, |l| {
+        l.current_mw = None;
+        l.enforced_mw = Some(115_000);
+    });
+    driver.0.lock().unwrap().max_clock_mhz = Some(3105);
+    let mut b = backend(&t, &driver, None, false);
+
+    b.set_chord(ChordId::Medium).unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_locks.last(), Some(&(GPU.to_string(), 0, 1920)));
+    b.set_chord(ChordId::MaxLlm).unwrap();
+    assert_eq!(driver.0.lock().unwrap().clock_locks.last(), Some(&(GPU.to_string(), 0, 2490)));
+    b.set_chord(ChordId::Max).unwrap();
+    assert!(driver.0.lock().unwrap().clock_resets >= 1);
+    assert_eq!(control(&b, control_id::GPU_CLOCK_LIMIT).status, ControlStatus::FirmwareDefault);
 }
