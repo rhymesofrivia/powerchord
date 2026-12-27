@@ -82,7 +82,9 @@ stop at the first unexpected result. Keep a second terminal available for
   their own evidence and do not establish keyboard backlight behavior.
   The [AN16-41 spot check](COMPATIBILITY.md#four-zone-rgb-spot-check)
   covered independent zone changes, four effects, brightness endpoints,
-  timeout and wake on the previous signed module. Full acceptance remains open.
+  timeout and wake on the previous signed module. Furkan also reported a
+  successful physical RGB test with Mia after the signed driver upgrade.
+  The remaining subchecks need individual evidence.
 
 ### Fan control, driver and telemetry
 
@@ -185,7 +187,7 @@ stop at the first unexpected result. Keep a second terminal available for
 
 | Scope | Evidence available | Release gate still open |
 | --- | --- | --- |
-| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat and D-Bus reads, 45-minute daemon soak with external display, language and Tab spot checks, signed driver upgrade, Max/custom/Auto and clean-stop/`SIGKILL` fan recovery | Remaining fan and recovery transitions, full RGB acceptance on the updated driver, power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
+| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat and D-Bus reads, 45-minute daemon soak with external display, language and Tab spot checks, signed driver upgrade, Max/custom/Auto and clean-stop/`SIGKILL` fan recovery, successful updated-driver RGB test reported by Furkan | Remaining fan and recovery transitions, detailed RGB acceptance, power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
 | Arch x86_64 packages | CI split packages, main-package lifecycle, license texts, unsigned DKMS build | Booted systemd lifecycle and rollback with optional DKMS, module load/unload, Secure Boot and recovery |
 | Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed x86_64 | CI build/tests and no-init file install/remove | Booted systemd VM lifecycle and rollback on each advertised distro. No disposable VM or container runner was available for this pass. |
 | Other models, desktops and architectures | Only the desktop, vendor or sensor fixtures listed in the evidence record apply | Establish support per feature before advertising it. Writable GPU watts require a separate supported device. |

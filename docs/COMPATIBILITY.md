@@ -166,6 +166,11 @@ snapshot confirmed it. Furkan then said he had already adjusted the lighting
 himself. No further write was made. Physical restoration and persistence
 across GUI/daemon restart, reboot, suspend and AC changes remain unverified.
 
+After the signed driver upgrade, Furkan reported that the physical RGB test
+with Mia passed on the updated module (`5CAEB9E2EB03CBFCC552FFC`). The report
+did not specify individual results for zone order, channel accuracy,
+restoration, or persistence through the P0 transitions.
+
 ### Signed driver update and supervised fan checks
 
 On 2026-12-27 at 17:36–17:40 TRT, the AN16-41 ran `a8ffdec` userspace on
