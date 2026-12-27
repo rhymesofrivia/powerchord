@@ -45,6 +45,10 @@ stop at the first unexpected result. Keep a second terminal available for
   and simulation commands. Cover missing sockets, a dropped write reply,
   and reconnecting through a private socket. A developer session can use an
   explicitly selected mock daemon.
+- [x] **Live daemon descriptor soak.** On `a8ffdec`, the installed daemon
+  held 27 descriptors and four eventfds across all 46 one-minute samples
+  with the dGPU driving an external display. The installed CLI succeeded
+  46/46 times. See the [incident record](COMPATIBILITY.md#p0--daemon-descriptor-exhaustion).
 - [ ] **Desktop acceptance.** Switch TR → EN → TR in the packaged GUI, fully
   quit from the tray and reopen in each selected locale, and check that the
   locale persists through upgrade. Exercise all tabs, dialogs and tray
@@ -52,6 +56,8 @@ stop at the first unexpected result. Keep a second terminal available for
   and screen-reader names and announcements. Check for clipping and readable
   disabled/error states. Repeat connection and capability states with a
   real daemon. This check requires no device writes.
+  Observed on `a8ffdec`: TR/EN switching, Turkish persisting after GUI restart,
+  and Tab navigation. English relaunch, tray and full accessibility remain open.
 
 ### Four-zone keyboard lighting
 
@@ -170,11 +176,11 @@ stop at the first unexpected result. Keep a second terminal available for
 
 | Scope | Evidence available | Release gate still open |
 | --- | --- | --- |
-| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, live read-only telemetry, active-seat snapshot and both D-Bus properties observed | Updated-driver fan recovery, RGB and power/display writes, session-policy variants, full desktop acceptance |
+| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat snapshot and both D-Bus properties observed, 45-minute daemon soak with the dGPU driving an external display, language and Tab spot checks | Updated-driver fan recovery, RGB and power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
 | Arch x86_64 packages | CI split packages, main-package lifecycle, license texts, unsigned DKMS build | Booted systemd lifecycle and rollback with optional DKMS, module load/unload, Secure Boot and recovery |
 | Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed x86_64 | CI build/tests and no-init file install/remove | Booted systemd VM lifecycle and rollback on each advertised distro. No disposable VM or container runner was available for this pass. |
 | Other models, desktops and architectures | Only the desktop, vendor or sensor fixtures listed in the evidence record apply | Establish support per feature before advertising it. Writable GPU watts require a separate supported device. |
-| Release artifacts | Local archived build checksums and six green CI jobs for `d92260a` | Independent clean rebuild of the proposed release revision, artifact comparison and license check, then final support claims and release notes. The CI run retained no downloadable artifacts. |
+| Release artifacts | Local archived baseline checksums and six green CI jobs for `a8ffdec` | Independent clean rebuild of the proposed release revision, artifact comparison and license check, then final support claims and release notes. |
 
 ## Controlled acceptance runbook
 

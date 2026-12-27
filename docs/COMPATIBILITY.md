@@ -130,10 +130,25 @@ Persistent `EMFILE` or `ENFILE` now exits through backend shutdown after a
 brief retry window so systemd can recover the process. An isolated mock with
 a limit of 18 descriptors verified the failure exit and shutdown path.
 
-The exact targets of the exhausted process's descriptors require privileged
-inspection. The live incident remains open until the candidate passes an
-installed soak beyond the original failure window, with the dGPU display
-enabled and descriptor counts and socket responses recorded over time.
+A privileged census of the exhausted PID `244558` found 2,048 descriptors:
+2,029 `anon_inode:[eventfd]`, nine sockets, four pipes, two `/dev/other`, two
+eventpoll and two `/dev/nvidia-uvm`. This establishes what accumulated. The
+internal NVIDIA code path that retained those eventfds remains unverified.
+
+On 2026-12-27 at 16:34:47 TRT, the laptop received the exact three release
+binaries for `a8ffdec8e776b4e5d60390924f8e4ce7c6d61128`. Both configs and the
+old loaded Acer DKMS driver were preserved. [CI run 52114986939](https://github.com/rhymesofrivia/powerchord/actions/runs/52114986939)
+passed all six jobs on that revision.
+
+| Live observation | Result |
+| --- | --- |
+| Descriptor soak, 16:34:47–17:19:47 TRT | All 46 one-minute samples on PID `270509` showed exactly 27 descriptors and four eventfds. The same PID was active at 17:21:32. |
+| Installed CLI, 16:35:52–17:20:52 TRT | 46/46 status calls succeeded, with a maximum latency of 5 ms. Every sample was real and non-read-only, with the external display attached and dGPU `d0-active`. The journal showed no `EMFILE` after installation. |
+| User-observed GUI | TR/EN switching, Turkish selection persisting after GUI restart, and Tab navigation. English relaunch, tray behavior, complete keyboard and screen-reader checks, and upgrade persistence remain open. |
+
+The installed soak passed beyond the original failure window for the active
+dGPU/external-display case. GPU sleep, physical writes, fan recovery and
+acceptance with the updated Acer driver remain separate gates.
 
 ## Evidence record
 
