@@ -15,13 +15,13 @@ Lenovo laptop, temporary sysfs fixtures and simulated drivers.
 | Area | Evidence | Next check |
 | --- | --- | --- |
 | Acer fans | Fixture: curve, per-fan automatic mode, lost sensors, failed writes, resume, driver reload, daemon stop and crash | Updated-driver fan writes and recovery |
-| Acer driver changes | Observed: updated DKMS built with `LLVM=1`, 0 warnings, MOK-signed and loaded on AN16-41. Rollback simulated | Physical recovery, unload and rollback |
+| Acer driver changes | Earlier DKMS build signed and loaded on AN16-41. Candidate driver source matches the unsigned builds and ACPI stubs below | Candidate load, recovery, unload and rollback |
 | Sensor discovery | Observed on AMD Lenovo and AN16-41. Fixture: Intel, AMD, reordered and duplicate devices, fanless | Candidate readings during idle, load and resume |
 | GPU power limits | Simulated NVML and amdgpu: 10 to 140+ W ranges, locked GPU, several GPUs, hotplug, unplugging. Unsupported for writes on the AN16-41 RTX 4060 | Watt limit readback and restore on supported hardware |
 | GPU clocks | Physical write verified: legacy clock reset on AN16-41 | Candidate profile pacing and reset |
 | GPU sleep | Observed on AN16-41: read-only D3cold and sustained D3cold with the daemon running after removing blockers | Candidate idle-to-sleep transition and polling |
-| Four-zone RGB | Fixture: Acer sysfs protocol payloads. Candidate physical writes untested | Zone mapping, color, effects, gating and persistence |
-| TR/EN GUI | Untested for candidate acceptance | Switch, persist, localize and check accessibility |
+| Four-zone RGB | Fixture: Acer sysfs protocol payloads and failures. Simulated: capability gating and preference persistence. Physical writes untested | Zone mapping, color, effects, gating and persistence on hardware |
+| TR/EN GUI | Fixture: locale persistence and fallback, readings and selected accessibility strings. Native tray code compiled | Packaged GUI and tray, relaunch/upgrade, accessibility and live-daemon states |
 | CPU EPP, boost, platform profile, ASPM | Fixture | AMD and Intel hardware |
 | Charge limits | Fixture: 80/100 thresholds, conservation mode, dual batteries. Observed: `Long_Life` recognized as firmware-defined | ASUS, ThinkPad, MSI, IdeaPad with the actual ceiling |
 | Display modes | Observed read-only on KDE: 60, 120 and 240 Hz detected. Physical write verified: AN16-41 panel refresh with external HDMI preserved. Fixture: KDE, Hyprland, Sway, X11, fractional rates, rejected switches | Candidate switches, docking, lid and resume on each advertised desktop |
@@ -43,6 +43,25 @@ and a simulated daemon, plus real file staging without an init system. The
 Arch job builds both packages, installs, reinstalls and removes the main
 package and builds the driver through DKMS without loading it. Live systemd
 installer lifecycle and physical device behavior require separate evidence.
+
+### Local release candidate · 2026-12-27
+
+Verified code revision `dbac9c5a4a898a4b56414368a99d51ab36fa693b` integrates
+three branches on base `f79bd889de07c1745f72ae064bf9cf42035f44e3`.
+
+- TR/EN and GUI capability gating `324a3cf45b50fe9890aef27968ce614175f4c91f`
+- RGB backend fixtures and driver guards `4ad1de9ae08e788d2bd241abb2b16ca9ede8cf4e`
+- Release checklist `3c274bb814946e9f922f0a0fe4dee7a8709d438c`
+
+| Evidence | Local result on x86_64 CachyOS |
+| --- | --- |
+| Build and fixtures | `cargo test --offline --locked --workspace` with Rust 1.100.1 passed 434 tests (433 core, IPC, CLI and daemon, plus one native GUI test). Node 26.15.1 passed 17 tests. `npm run check` reported zero errors and warnings, and `npm run build` succeeded. |
+| Simulated IPC | Built the baseline and candidate CLI and daemon offline. Both mixed-version pairings exchanged status and RGB requests over private mock sockets. The GUI capability helper consumed both JSON snapshots. The Rust response round trip preserved missing flags for the legacy fallback and explicit `false` for independent gating. The mock daemon rejected an invalid color and retained four distinct zones in order across restart. |
+| Driver build and fixtures | The integrated `drivers/` tree matches `4ad1de9` byte for byte. That branch reported unsigned builds for `7.4.0-6-cachyos` and `6.18.69-1-cachyos-lts`, and 13 passing ACPI stub cases. The integration verified source identity. |
+| Read-only observation | Acer Nitro AN16-41 on `7.4.0-6-cachyos` exposed `per_zone_mode`, `four_zone_mode` and `backlight_timeout` in sysfs metadata. Physical RGB application and restoration remain untested. |
+
+Remote CI evidence applies to the baseline above. Candidate desktop, physical
+and release gates remain open in the [release checklist](RELEASE_CHECKLIST.md).
 
 ## Evidence record
 

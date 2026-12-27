@@ -34,15 +34,13 @@ stop at the first unexpected result. Keep a second terminal available for
 
 ### Turkish and English GUI
 
-The base GUI is Turkish. The locale work and its acceptance are open.
-
-- [ ] **Implementation.** Add a Turkish/English selector that updates the
-  current GUI, tray and document language. Localize labels, units and number
-  formatting, actions, tooltips, accessible names and dynamic status/errors,
-  including daemon disconnect, read-only, denied and unsupported states.
-- [ ] **Tests.** Cover the first-run default, both switch directions,
-  persistence and fallback for missing or invalid preferences. Check
-  translations and accessibility for dynamic states as well as static copy.
+- [x] **Implementation.** The Turkish/English selector updates the GUI and
+  document language, persists the locale locally and updates the native
+  tray, which reads its saved locale at startup. The GUI localizes its own
+  labels, readings and status text. Raw daemon diagnostics retain their wording.
+- [x] **Fixtures.** Cover the Turkish default, switching both ways, saved
+  locale and fallback for invalid or inaccessible storage, localized
+  measurements and selected accessibility strings.
 - [ ] **Desktop acceptance.** Switch TR → EN → TR in the packaged GUI, fully
   quit from the tray and reopen in each selected locale, and check that the
   locale persists through upgrade. Exercise all tabs, dialogs and tray
@@ -53,18 +51,14 @@ The base GUI is Turkish. The locale work and its acceptance are open.
 
 ### Four-zone keyboard lighting
 
-The base has lighting UI and driver protocol fixtures. The RGB changes,
-candidate tests and physical acceptance are open.
-
-- [ ] **Implementation.** Confirm the controls match exposed capabilities
-  for per-zone color, effects and timeout. Unsupported controls are hidden
-  or disabled with a reason. Read-only and offline sessions cannot send
-  writes. Surface rejected or partial changes and identify saved colors
-  when the driver offers no color readback.
-- [ ] **Tests.** Cover each zone index and protocol payload for Static,
-  Breathing, Wave and Off, brightness bounds, the 30-second timeout, and
-  persistence. Exercise missing per-zone, global effect and timeout nodes
-  separately, read-only behavior, invalid colors and failed writes.
+- [x] **Implementation.** The GUI gates per-zone color, effects and timeout
+  by the reported capabilities, disables writes when read-only or offline,
+  and reports rejected updates, including errors after partial writes. RGB
+  accepted by the driver is shown as a saved preference and remains unverified.
+- [x] **Fixtures and simulation.** Cover zone order and sysfs payloads for
+  Static, Breathing, Wave and Off, brightness clamping, timeout and saved
+  preferences. Exercise missing attributes, read-only rejection, invalid
+  colors, failed writes and old daemon snapshots.
 - [ ] **Physical acceptance.** On supported four-zone hardware, set four
   distinct colors, change one zone at a time and confirm physical zone
   order, channel accuracy (red, green, blue and white) and that other
