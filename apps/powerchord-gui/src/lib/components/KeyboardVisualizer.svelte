@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hexColor, pickedColor } from "../keyboard";
   import { ui } from "../i18n";
   import type { KeyboardConfig } from "../types";
   let {
@@ -51,7 +52,7 @@
   <svg viewBox="0 0 760 204" aria-hidden="true">
     {#each keys.filter((key) => key.name !== "skip") as k}
       <g
-        style:color={kb.zones[k.zone]}
+        style:color={hexColor(kb.zones[k.zone])}
         opacity={kb.effect === "off" ? 0.24 : 0.35 + kb.brightness * 0.0065}
       >
         <rect
@@ -95,16 +96,16 @@
       <input
         type="color"
         bind:this={inputs[i]}
-        value={kb.zones[i]}
+        value={hexColor(kb.zones[i])}
         {disabled}
         onfocus={() => (active = i)}
-        onchange={(e) => color(i, e.currentTarget.value)}
+        onchange={(e) => color(i, pickedColor(e.currentTarget, kb.zones[i]))}
       />{name}
     </label>
   {/each}
 </div>
 <div class="between">
-  <small>{names[active]} · {kb.zones[active]}</small>
+  <small>{names[active]} · {hexColor(kb.zones[active]) ?? "—"}</small>
   <button
     class="action"
     {disabled}

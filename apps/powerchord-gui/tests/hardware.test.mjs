@@ -2,6 +2,7 @@
 import test from "node:test";
 import { get } from "svelte/store";
 import { dictionaries, readLocale, selectLocale, ui } from "../src/lib/i18n.ts";
+import { hexColor, keyboardControls, keyboardResponse, pickedColor } from "../src/lib/keyboard.ts";
 import assert from "node:assert/strict";
 import {
   batteryInfo, cpuReading, fanReading, gpuClockCap, gpuLimit, panelRates, panelReading, temperature,
@@ -183,4 +184,71 @@ test("profile keys, fan accessibility values and known process descriptions", ()
   assert.equal(en.description("NVML GPU süreci"), "NVML GPU process");
   assert.equal(en.appCount(1), "1 app");
   assert.equal(en.appCount(2), "2 apps");
+});
+
+test("legacy keyboard capabilities fall back independently and honor explicit false", () => {
+  const legacy = { has_four_zone_rgb: true };
+  const all = ["static", "breathing", "wave", "off"];
+  assert.deepEqual(keyboardControls(legacy, "wave").modes, all);
+  assert.equal(keyboardControls(legacy, "wave").timeout, true);
+  const zones = { ...legacy, has_keyboard_effects: false };
+  assert.deepEqual(keyboardControls(zones, "static").modes, ["static", "off"]);
+  assert.equal(keyboardControls(zones, "static").timeout, true);
+  assert.equal(keyboardControls(zones, "off").brightness, false);
+  const noTimer = keyboardControls({ ...legacy, has_keyboard_timeout: false }, "breathing");
+  assert.deepEqual(noTimer.modes, all);
+  assert.equal(noTimer.timeout, false);
+});
+
+test("effects-only hardware requires a supported effect for composite writes", () => {
+  const effects = { has_four_zone_rgb: false, has_keyboard_effects: true };
+  const wave = keyboardControls(effects, "wave");
+  assert.deepEqual(wave.modes, ["breathing", "wave"]);
+  assert.equal(wave.brightness, true);
+  assert.equal(wave.timeout, false);
+  const timer = { ...effects, has_keyboard_timeout: true };
+  assert.equal(keyboardControls(timer, "breathing").timeout, true);
+  const stale = keyboardControls(timer, "static");
+  assert.equal(stale.supported, false);
+  assert.equal(stale.timeout, false);
+  assert.equal(stale.brightness, false);
+  const timerOnly = keyboardControls({ has_four_zone_rgb: false, has_keyboard_timeout: true }, "off");
+  assert.deepEqual(timerOnly.modes, []);
+  assert.equal(timerOnly.timeout, false);
+});
+
+test("keyboard swatches accept exactly six hex digits and wait for saved values", () => {
+  assert.equal(hexColor("00Aaff"), "#00aaff");
+  assert.equal(hexColor("#BAD123"), "#bad123");
+  for (const invalid of ["red", "##112233", "#ffee", "12345678", " 112233", "zz1122"]) {
+    assert.equal(hexColor(invalid), undefined);
+  }
+  const input = { value: "#abcdef" };
+  assert.equal(pickedColor(input, "00Aaff"), "#abcdef");
+  assert.equal(input.value, "#00aaff");
+});
+
+test("an unverified RGB preference is distinct from rejection or simulator fallback", () => {
+  const control = { id: "keyboard", status: "unverified", reason: "firmware" };
+  const response = { snapshot: { is_mock: false, controls: { controls: [control] } } };
+  assert.equal(keyboardResponse(response, false), response);
+  for (const status of ["rejected", "failed", "unsupported", "read-only", "mismatch"]) {
+    Object.assign(control, { status, reason: "driver rejected RGB" });
+    assert.throws(() => keyboardResponse(response, false), /driver rejected RGB/);
+  }
+  const mock = { snapshot: { is_mock: true } };
+  assert.throws(() => keyboardResponse(mock, false));
+  assert.equal(keyboardResponse(mock, true), mock);
+});
+
+test("both languages describe RGB behavior, saved preferences and failures", () => {
+  const { en, tr } = dictionaries;
+  assert.match(en.waveHint, /fixed preset/);
+  assert.match(tr.waveHint, /sabit/);
+  assert.match(en.breathingHint, /first zone/);
+  assert.match(tr.breathingHint, /ilk bölge/);
+  assert.match(en.keyboardPreference, /saved preferences.*does not confirm/);
+  assert.match(tr.keyboardPreference, /Kayıtlı tercihler.*doğrulanamıyor/);
+  assert.match(en.keyboardFailed, /Could not apply/);
+  assert.match(tr.keyboardFailed, /uygulanamadı/);
 });

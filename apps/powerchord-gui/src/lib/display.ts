@@ -10,5 +10,5 @@ export const power = (t: TelemetrySnapshot, m: { decimal: (n: number) => string 
 export interface SettingsProps {
   snapshot: SystemSnapshot;
   locked: boolean;
-  write: (action: () => Promise<GuiStateResponse>) => Promise<void>;
+  write: (action: () => Promise<GuiStateResponse>, setting?: "keyboard") => Promise<void>;
 }

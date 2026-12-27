@@ -125,6 +125,25 @@ function messages(language: Locale) {
     sessionOnly: text("Önceki eğri yalnızca bu oturumda geri yüklenebilir.", "The previous curve can only be restored during this session."),
     hysteresis: text("Histerezis", "Hysteresis"),
     lighting: text("Klavye aydınlatması", "Keyboard lighting"),
+    keyboardPreference: text(
+      "Kayıtlı tercihler gösteriliyor. Aydınlatmanın donanımda uygulandığı doğrulanamıyor.",
+      "Showing saved preferences. Firmware does not confirm the lighting change.",
+    ),
+    keyboardSimulation: text("Simülasyon donanımı değiştirmez.", "Simulation does not change hardware."),
+    keyboardFailed: text("Klavye ayarı uygulanamadı.", "Could not apply the keyboard setting."),
+    unavailableEffect: text(
+      "Kayıtlı efekt desteklenmiyor. Kullanılabilir bir efekt seçin.",
+      "The saved effect is unsupported. Select an available effect.",
+    ),
+    waveHint: text(
+      "Dalga, sabit bir hazır ayar kullanır. Bölge renkleri bu efekti etkilemez.",
+      "Wave uses a fixed preset. Zone colors do not affect it.",
+    ),
+    breathingHint: text(
+      "Nefes efekti tüm klavyede ilk bölgenin rengini kullanır.",
+      "Breathing uses the first zone’s color across the keyboard.",
+    ),
+    firstColor: text("İlk bölgenin rengi", "First zone color"),
     kbBrightness: text("Klavye parlaklığı", "Keyboard brightness"),
     effect: text("Efekt", "Effect"),
     steady: text("Sabit", "Static"),

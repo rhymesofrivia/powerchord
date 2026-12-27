@@ -29,8 +29,8 @@
   let snapshot = $state.raw<SystemSnapshot>();
   let t = $derived(snapshot?.telemetry);
   let busy = $state(false),
-    offline = $state(false),
-    error = $state(false);
+    offline = $state(false);
+  let error = $state<{ keyboard: boolean; reason: string }>();
   let history = $state.raw<{ cpu: number | null; gpu: number | null }[]>([]);
   let revision = 0,
     reading = false;
@@ -102,16 +102,17 @@
       reading = false;
     }
   }
-  async function write(action: () => Promise<GuiStateResponse>) {
+  async function write(action: () => Promise<GuiStateResponse>, setting?: "keyboard") {
     if (!snapshot || busy || offline || snapshot.read_only) return;
     const focused = document.activeElement;
     busy = true;
     revision++;
-    error = false;
+    error = undefined;
     try {
       apply(await action());
-    } catch {
-      error = true;
+    } catch (cause) {
+      const reason = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "";
+      error = { keyboard: setting === "keyboard", reason };
     } finally {
       revision++;
       busy = false;
@@ -272,10 +273,15 @@
     {#key tab}
       <div class="content" role="tabpanel" aria-labelledby={tab}>
         {#if offline || error}<div role="alert" class="between notice">
-            {offline
-              ? $ui.disconnected
-              : $ui.failed}{#if !offline}<button
-                onclick={() => (error = false)}
+            {#if offline}
+              {$ui.disconnected}
+            {:else}
+              <div>
+                {error?.keyboard ? $ui.keyboardFailed : $ui.failed}
+                {#if error?.keyboard && error.reason}<small>{error.reason}</small>{/if}
+              </div>
+              <button
+                onclick={() => (error = undefined)}
               >
                 {$ui.close}
               </button>{/if}
@@ -502,6 +508,7 @@
       var(--bg);
   }
   .content > .notice {
+    overflow-wrap: anywhere;
     margin-bottom: 12px;
   }
   @media (max-width: 1060px) {
