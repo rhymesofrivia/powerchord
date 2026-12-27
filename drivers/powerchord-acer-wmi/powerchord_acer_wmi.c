@@ -4046,22 +4046,19 @@ static acpi_status get_kb_status(struct get_four_zoned_kb_output *out)
 
     obj = output.pointer;
 
-    if (!obj || obj->type != ACPI_TYPE_BUFFER || obj->buffer.length != 16)
+    if (!obj || obj->type != ACPI_TYPE_BUFFER ||
+        obj->buffer.length != sizeof(*out) || !obj->buffer.pointer)
     {
-        pr_err("Unexpected output format getting kb zone status, buffer "
-               "length:%d\n",
-               obj->buffer.length);
-        goto failed;
+        pr_err("Unexpected ACPI output getting keyboard RGB status\n");
+        status = AE_ERROR;
+    }
+    else
+    {
+        memcpy(out, obj->buffer.pointer, sizeof(*out));
     }
 
-    *out = *((struct get_four_zoned_kb_output *)obj->buffer.pointer);
-
     kfree(obj);
-    return AE_OK;
-
-failed:
-    kfree(obj);
-    return AE_ERROR;
+    return status;
 }
 
 /* KB Backlight State  */;
