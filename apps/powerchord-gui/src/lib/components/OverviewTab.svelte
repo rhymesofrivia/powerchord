@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import { batteryInfo, cpuReading, fanReading, gpuLimit, panelReading, temperature } from "../hardware";
   import Rotor from "./Rotor.svelte";
   import type { SystemSnapshot } from "../types";
-  import { gpuName, power, priorities } from "../display";
+  import { gpuName, power } from "../display";
   import Icon from "./Icon.svelte";
   let {
     snapshot,
@@ -17,8 +18,8 @@
     p = $derived(snapshot.config.profiles[snapshot.active_chord]),
     caps = $derived(snapshot.capabilities);
   const cpu = $derived(cpuReading(snapshot));
-  const battery = $derived(batteryInfo(snapshot));
-  const limit = $derived(gpuLimit(snapshot).observed);
+  const battery = $derived(batteryInfo(snapshot, $ui));
+  const limit = $derived(gpuLimit(snapshot, $ui).observed);
   const asleep = $derived(t.dgpu_power_state === "d3-cold");
   const isExternalDisplayWarning = (w: string) =>
     w.includes("bağlantısı") || w.includes("takılı");
@@ -65,17 +66,17 @@
 
 <div class="overview stack">
   <div class="page-heading">
-    <h1>Sistem özeti</h1>
+    <h1>{$ui.summary}</h1>
     <span class="flex muted">
-      <Icon name="performance" size={16} />Son 60 sn · Sıcaklık
+      <Icon name="performance" size={16} />{$ui.history}
     </span>
   </div>
   {#if warning}<div class="notice between">
       <span>
         {isExternalDisplayWarning(warning)
-          ? "Harici ekran, ekran kartını uyanık tutuyor."
-          : warning}
-      </span><button onclick={inspect}>İncele</button>
+          ? $ui.external
+          : $ui.description(warning)}
+      </span><button onclick={inspect}>{$ui.inspect}</button>
     </div>{/if}
   <div class={["pair", { single: !caps.has_dgpu }]}>
     {#each devices as { key, gpu, sleep, temp, usage, fan }}
@@ -129,11 +130,11 @@
                   transform="rotate(-90 64 64)"
                 />
               </svg>
-              <div><strong>%{usage}</strong><small>Kullanım</small></div>
+              <div><strong>{$ui.pct(usage)}</strong><small>{$ui.usage}</small></div>
             </div>
             <div class="trend">
               <div class={["temperature", { hot: temp !== null && temp >= 80 }]}>
-                {#if sleep}<span>Uykuda</span>{:else if temp === null}<span>—</span>{:else}{temp.toFixed(1)}<sup>
+                {#if sleep}<span>{$ui.sleep}</span>{:else if temp === null}<span>—</span>{:else}{$ui.decimal(temp)}<sup>
                     °C
                   </sup>{/if}
               </div>
@@ -166,9 +167,9 @@
           <div class="details">
             {#if gpu}
               <div class="between">
-                <span class="muted">Güç tüketimi</span><b>
-                  {power(t)}{#if limit !== null}
-                    <span class="muted">/ {limit} W</span>{/if}
+                <span class="muted">{$ui.draw}</span><b>
+                  {power(t, $ui)}{#if limit !== null}
+                    <span class="muted">/ {$ui.number(limit)} W</span>{/if}
                 </b>
               </div>
               <div class="track">
@@ -184,13 +185,13 @@
               </div>
             {:else}
               <div class="between">
-                <span class="muted">Güç önceliği</span><b>
-                  {priorities[cpu.epp as keyof typeof priorities] ?? "—"}
+                <span class="muted">{$ui.priority}</span><b>
+                  {$ui.priorities[cpu.epp as keyof typeof $ui.priorities] ?? "—"}
                 </b>
               </div>
               <div class="between">
                 <span class="muted">Turbo Boost</span><b>
-                  {cpu.boost === null ? "—" : cpu.boost ? "Açık" : "Kapalı"}
+                  {cpu.boost === null ? "—" : cpu.boost ? $ui.on : $ui.off}
                 </b>
               </div>
             {/if}
@@ -204,14 +205,14 @@
                   pct={fan.pct ?? 0}
                 />{caps.has_independent_fans
                   ? gpu
-                    ? "GPU fanı"
-                    : "CPU fanı"
+                    ? $ui.gpuFan
+                    : $ui.cpuFan
                   : "Fan"}
               </div>
               <div>
                 <strong>{fan.rpm ?? "—"}</strong>
                 <span class="muted">
-                  RPM{#if fan.pct !== null} · %{fan.pct}{/if}
+                  RPM{#if fan.pct != null} · {$ui.pct(fan.pct)}{/if}
                 </span>
               </div>
             </div>
@@ -222,27 +223,27 @@
   </div>
   <div class="strip box">
     <div>
-      <div class="flex muted"><Icon name="battery" />Pil ve güç</div>
+      <div class="flex muted"><Icon name="battery" />{$ui.batteryPower}</div>
       <strong>{battery.pct}</strong> · {battery.remaining}
       <small>
         {[battery.ac && battery.flow, caps.has_battery_charge_limit && battery.summary].filter(Boolean).join(" · ")}
       </small>
     </div>
     <div>
-      <div class="flex muted"><Icon name="display" />Dahili ekran</div>
-      <strong>{panelReading(t)}</strong><small>
-        Derin tasarruf {p.deep_power_save ? "açık" : "kapalı"}
+      <div class="flex muted"><Icon name="display" />{$ui.panel}</div>
+      <strong>{panelReading(t, $ui)}</strong><small>
+        {$ui.savings(p.deep_power_save)}
       </small>
     </div>
     {#if caps.has_dgpu}
       <button onclick={inspect}>
         <span class="between">
-          <span class="flex muted"><Icon name="gpu" />GPU süreçleri</span><Icon
+          <span class="flex muted"><Icon name="gpu" />{$ui.processes}</span><Icon
             name="right"
             size={16}
           />
-        </span><strong>{t.dgpu_processes.length} uygulama</strong><small>
-          {asleep ? "Uykuda" : "Aktif"} · {power(t)}
+        </span><strong>{$ui.appCount(t.dgpu_processes.length)}</strong><small>
+          {asleep ? $ui.sleep : $ui.active} · {power(t, $ui)}
         </small>
       </button>
     {/if}

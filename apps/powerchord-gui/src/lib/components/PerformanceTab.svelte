@@ -1,10 +1,9 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import { gpuClockCap, gpuLimit, panelRates, panelReading } from "../hardware";
   import { api } from "../api";
   import type { ChordProfile, CpuEpp } from "../types";
   import {
-    profiles,
-    priorities,
     power,
     gpuName,
     type SettingsProps,
@@ -18,7 +17,7 @@
   const p = $derived(snapshot.config.profiles[snapshot.active_chord]),
     c = $derived(snapshot.capabilities),
     d = $derived(snapshot.device);
-  const limit = $derived(gpuLimit(snapshot));
+  const limit = $derived(gpuLimit(snapshot, $ui));
   const clock = $derived(gpuClockCap(snapshot));
   const rates = $derived(panelRates(snapshot));
   const count = $derived(Object.keys(rates).length);
@@ -35,7 +34,7 @@
   {#if c.has_independent_fans || c.has_custom_fan_curve}
     <Cooling {snapshot} {locked} {write} />
   {:else}
-    <h1>{profiles[p.id]} profili</h1>
+    <h1>{$ui.profile($ui.profiles[p.id])}</h1>
   {/if}
   {#if c.has_dgpu}
     <section class="power">
@@ -43,7 +42,7 @@
         {#key limit.slider.min + "/" + limit.slider.max}
           <RangeSlider
             watts
-            label={gpuName(d.dgpu_model) + " güç sınırı (TGP)"}
+            label={gpuName(d.dgpu_model) + " " + $ui.powerLimit + " (TGP)"}
             min={limit.slider.min}
             max={limit.slider.max}
             value={limit.slider.value}
@@ -53,10 +52,10 @@
         {/key}
       {:else}
         <div class="between">
-          <b>{gpuName(d.dgpu_model)} güç sınırı</b>
+          <b>{gpuName(d.dgpu_model)} {$ui.powerLimit}</b>
           <b>
-            {power(snapshot.telemetry)}{#if limit.observed !== null}
-              <span class="muted"> / {limit.observed} W</span>{/if}
+            {power(snapshot.telemetry, $ui)}{#if limit.observed !== null}
+              <span class="muted"> / {$ui.number(limit.observed)} W</span>{/if}
           </b>
         </div>
       {/if}
@@ -64,14 +63,14 @@
         <div class="between">
           <small title={limit.reason ?? undefined}>
             {[
-              limit.slider ? power(snapshot.telemetry) : null,
+              limit.slider ? power(snapshot.telemetry, $ui) : null,
               limit.note,
               clock.status === "applied" && clock.reason ? clock.reason : null,
             ].filter(Boolean).join(" · ")}
           </small>
           {#if limit.requested}
             <button disabled={locked} onclick={() => write(() => api.setDgpuTgpLimit(0))}>
-              Varsayılana dön
+              {$ui.reset}
             </button>
           {/if}
         </div>
@@ -81,15 +80,15 @@
 
   <div class="pair settings">
     <section class="box">
-      <h2><Icon name="cpu" />İşlemci ve güç hedefleri</h2>
+      <h2><Icon name="cpu" />{$ui.cpuPower}</h2>
       <label class="row">
-        Güç önceliği
+        {$ui.priority}
         <select
           disabled={locked}
           value={p.cpu_epp}
           onchange={(e) => patch({ cpu_epp: e.currentTarget.value as CpuEpp })}
         >
-          {#each Object.entries(priorities) as [value, name]}<option {value}>
+          {#each Object.entries($ui.priorities) as [value, name]}<option {value}>
               {name}
             </option>{/each}
         </select>
@@ -101,50 +100,50 @@
         onchange={(cpu_boost) => patch({ cpu_boost })}
       />
       <ToggleSwitch
-        label="Derin donanım tasarrufu"
+        label={$ui.deep}
         checked={p.deep_power_save}
         disabled={locked}
         onchange={(deep_power_save) => patch({ deep_power_save })}
       />
     </section>
     <section class="box">
-      <h2><Icon name="display" />Dahili ekran</h2>
+      <h2><Icon name="display" />{$ui.panel}</h2>
       <div class="row">
-        <div>Yenileme hızı<small>Etkin {panelReading(snapshot.telemetry)}</small></div>
+        <div>{$ui.refresh}<small>{$ui.current} {panelReading(snapshot.telemetry, $ui)}</small></div>
         {#if c.has_display_hz_control && count > 1}
           {#if count <= 2}
             <Segments
-              label="Yenileme hızı"
+              label={$ui.refresh}
               options={rates}
               value={String(p.display_refresh_hz)}
               disabled={locked}
               onchange={(v) => patch({ display_refresh_hz: Number(v) })}
             />
           {:else}
-            <select aria-label="Yenileme hızı" disabled={locked}
+            <select aria-label={$ui.refresh} disabled={locked}
               value={String(p.display_refresh_hz)}
               onchange={(e) => patch({ display_refresh_hz: Number(e.currentTarget.value) })}>
               {#if !rates[p.display_refresh_hz]}
-                <option disabled value={String(p.display_refresh_hz)}>Hedef {p.display_refresh_hz} Hz</option>
+                <option disabled value={String(p.display_refresh_hz)}>{$ui.target} {p.display_refresh_hz} Hz</option>
               {/if}
               {#each Object.entries(rates) as [value, name]}<option {value}>{name}</option>{/each}
             </select>
           {/if}
         {:else}
           <small title={snapshot.telemetry.display?.report?.reason ?? undefined}>
-            {count === 1 ? "Tek hız" : "Hedef " + p.display_refresh_hz + " Hz"}
+            {count === 1 ? $ui.singleRate : $ui.target + " " + p.display_refresh_hz + " Hz"}
           </small>
         {/if}
       </div>
       <ToggleSwitch
-        label="Geçişte parlaklığı ayarla"
+        label={$ui.switchBrightness}
         checked={p.brightness_pct !== null}
         disabled={locked}
         onchange={(v) => patch({ brightness_pct: v ? brightness : null })}
       />
       {#if p.brightness_pct !== null}
         <RangeSlider
-          label="Ekran parlaklığı"
+          label={$ui.brightness}
           min={5}
           max={100}
           value={p.brightness_pct}

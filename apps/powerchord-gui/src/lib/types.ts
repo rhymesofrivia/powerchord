@@ -43,6 +43,8 @@ export interface DeviceCapabilities {
   has_custom_fan_curve: boolean;
   has_battery_charge_limit: boolean;
   has_four_zone_rgb: boolean;
+  has_keyboard_effects?: boolean;
+  has_keyboard_timeout?: boolean;
   has_usb_off_charging: boolean;
   has_lcd_overdrive: boolean;
   has_boot_sound: boolean;

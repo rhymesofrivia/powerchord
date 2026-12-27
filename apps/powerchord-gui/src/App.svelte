@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui, locale, selectLocale } from "./lib/i18n";
   import {
     readFinish,
     readLocalAppearance,
@@ -10,38 +11,44 @@
   import { api } from "./lib/api";
   import type { GuiStateResponse, SystemSnapshot, ChordId } from "./lib/types";
   import { batteryInfo, profileWatts, temperature } from "./lib/hardware";
-  import { profiles, gpuName, power } from "./lib/display";
+  import { gpuName, power } from "./lib/display";
   import Icon from "./lib/components/Icon.svelte";
   import OverviewTab from "./lib/components/OverviewTab.svelte";
   import PerformanceTab from "./lib/components/PerformanceTab.svelte";
   import BatteryGpuTab from "./lib/components/BatteryGpuTab.svelte";
   import DeviceKeyboardTab from "./lib/components/DeviceKeyboardTab.svelte";
-  const tabs = {
-    overview: "Özet",
-    performance: "Performans & Fan",
-    battery: "Pil & GPU",
-    device: "Klavye & Cihaz",
-  };
-  const ids = Object.keys(tabs) as (keyof typeof tabs)[];
+  const tabs = $derived({
+    overview: $ui.overview,
+    performance: $ui.performance,
+    battery: $ui.batteryTab,
+    device: $ui.device,
+  });
+  const ids = ["overview", "performance", "battery", "device"] as const;
   const modes: ChordId[] = ["low", "medium", "max-llm", "max"];
   let tab = $state<keyof typeof tabs>("overview");
   let snapshot = $state.raw<SystemSnapshot>();
   let t = $derived(snapshot?.telemetry);
   let busy = $state(false),
-    offline = $state(false),
-    error = $state(false);
+    offline = $state(false);
+  let error = $state<{ keyboard: boolean; reason: string }>();
   let history = $state.raw<{ cpu: number | null; gpu: number | null }[]>([]);
   let revision = 0,
     reading = false;
   let finish = $state(readFinish());
   let localAppearance = $state(readLocalAppearance());
-  const battery = $derived(snapshot && batteryInfo(snapshot));
+  const battery = $derived(snapshot && batteryInfo(snapshot, $ui));
   const appearance = $derived(
     snapshot?.read_only && localAppearance ? localAppearance :
     snapshot?.config.theme === "nitro-clean" ? finish : snapshot?.config.theme,
   );
   $effect(() => {
     if (appearance) document.documentElement.dataset.theme = appearance;
+  });
+  $effect(() => {
+    document.documentElement.lang = $locale;
+    void api.setTrayLanguage($locale === "en").catch(() => {
+      // The GUI can run without a native tray (including browser previews).
+    });
   });
   function chooseAppearance(value: Appearance) {
     if (!snapshot || value === appearance) return;
@@ -95,16 +102,17 @@
       reading = false;
     }
   }
-  async function write(action: () => Promise<GuiStateResponse>) {
+  async function write(action: () => Promise<GuiStateResponse>, setting?: "keyboard") {
     if (!snapshot || busy || offline || snapshot.read_only) return;
     const focused = document.activeElement;
     busy = true;
     revision++;
-    error = false;
+    error = undefined;
     try {
       apply(await action());
-    } catch {
-      error = true;
+    } catch (cause) {
+      const reason = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "";
+      error = { keyboard: setting === "keyboard", reason };
     } finally {
       revision++;
       busy = false;
@@ -148,7 +156,7 @@
       <span>Power<span class="accent">Chord</span></span>
     </div>
     {#if snapshot}
-      <div role="tablist" aria-label="Bölümler">
+      <div role="tablist" aria-label={$ui.sections}>
         {#each ids as id, i}
           <button
             {id}
@@ -179,12 +187,12 @@
             ]}
           >
             {offline
-              ? "Bağlantı kesildi"
+              ? $ui.offline
               : snapshot.read_only
-                ? "Salt okunur"
+                ? $ui.readOnly
                 : snapshot.is_mock
-                  ? "Simülasyon"
-                  : "Aktif"}
+                  ? $ui.simulation
+                  : $ui.active}
           </span>
         </div>
       </div>
@@ -192,8 +200,8 @@
   </header>
   <aside>
     {#if snapshot && t}
-      <div role="group" aria-label="Güç profili">
-        <h2>Güç profili</h2>
+      <div role="group" aria-label={$ui.powerProfile}>
+        <h2>{$ui.powerProfile}</h2>
         {#each modes as id}
           {const profile = $derived(snapshot.config.profiles[id])}
           {const watts = $derived(profileWatts(snapshot, profile))}
@@ -208,8 +216,8 @@
           >
             <Icon name={id === "max-llm" ? "llm" : id} size={22} />
             <span>
-              {profiles[id]}<small>
-                Hedef {#if watts}{watts} W · {/if}{profile.display_refresh_hz} Hz
+              {$ui.profiles[id]}<small>
+                {$ui.target} {#if watts}{watts} W · {/if}{profile.display_refresh_hz} Hz
               </small>
             </span>
           </button>
@@ -218,11 +226,11 @@
       <footer>
         <button
           class="readout"
-          aria-label="Pil ayarlarını aç"
+          aria-label={$ui.openBattery}
           onclick={() => (tab = "battery")}
         >
           <span class="between">
-            <span class="flex"><Icon name="battery" />Pil</span><b>
+            <span class="flex"><Icon name="battery" />{$ui.battery}</span><b>
               {battery?.pct}
             </b>
           </span>
@@ -230,13 +238,13 @@
             <span style:width={(battery?.pct === "—" ? 0 : t.battery_pct) + "%"}></span>
           </span>
           <span class="between">
-            <small>{battery?.ac === false ? "Pilde" : "Güç kaynağı"}</small>{battery?.remaining}
+            <small>{battery?.ac === false ? $ui.onBattery : $ui.source}</small>{battery?.remaining}
           </span>
         </button>
         {#if snapshot.capabilities.has_dgpu}
           <button
             class="readout"
-            aria-label="GPU durumunu aç"
+            aria-label={$ui.openGpu}
             onclick={() => (tab = "battery")}
           >
             <span class="between">
@@ -246,24 +254,36 @@
             </span>
             <span class="between">
               <small>
-                {t.dgpu_power_state === "d3-cold" ? "Uykuda" : "Aktif"}
-              </small>{power(t)}
+                {t.dgpu_power_state === "d3-cold" ? $ui.sleep : $ui.active}
+              </small>{power(t, $ui)}
             </span>
           </button>
         {/if}
       </footer>
     {/if}
+    <label class="language between">
+      {$ui.language}
+      <select value={$locale} onchange={(e) => selectLocale(e.currentTarget.value)}>
+        <option value="tr" lang="tr">Türkçe</option>
+        <option value="en" lang="en">English</option>
+      </select>
+    </label>
   </aside>
   {#if snapshot}
     {#key tab}
       <div class="content" role="tabpanel" aria-labelledby={tab}>
         {#if offline || error}<div role="alert" class="between notice">
-            {offline
-              ? "Bağlantı kesildi. Son değerler gösteriliyor."
-              : "Değişiklik uygulanamadı. Lütfen tekrar deneyin."}{#if !offline}<button
-                onclick={() => (error = false)}
+            {#if offline}
+              {$ui.disconnected}
+            {:else}
+              <div>
+                {error?.keyboard ? $ui.keyboardFailed : $ui.failed}
+                {#if error?.keyboard && error.reason}<small>{error.reason}</small>{/if}
+              </div>
+              <button
+                onclick={() => (error = undefined)}
               >
-                Kapat
+                {$ui.close}
               </button>{/if}
           </div>{/if}
         {#if tab === "overview"}
@@ -289,8 +309,8 @@
     {/key}
   {:else}<div class="content">
       {offline
-        ? "Cihaza bağlanılamadı. Yeniden deneniyor…"
-        : "Cihaza bağlanılıyor…"}
+        ? $ui.retry
+        : $ui.connecting}
     </div>{/if}
 </div>
 
@@ -392,12 +412,24 @@
   aside {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    overflow-y: auto;
     min-height: 0;
     gap: 10px;
     background: var(--sidebar, var(--nav));
     padding: 16px 13px;
     border-right: 1px solid var(--line);
+  }
+  .language {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .language select {
+    font: inherit;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 5px;
   }
   aside h2 {
     margin: 0 14px 9px;
@@ -431,6 +463,7 @@
     box-shadow: inset 3px 0 var(--accent);
   }
   footer {
+    margin-top: auto;
     display: grid;
     gap: 10px;
   }
@@ -475,6 +508,7 @@
       var(--bg);
   }
   .content > .notice {
+    overflow-wrap: anywhere;
     margin-bottom: 12px;
   }
   @media (max-width: 1060px) {

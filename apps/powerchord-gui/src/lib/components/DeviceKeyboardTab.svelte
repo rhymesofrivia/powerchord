@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { ui } from "../i18n";
+  import { hexColor, keyboardControls, keyboardResponse, pickedColor } from "../keyboard";
+  import type { KeyboardConfig } from "../types";
   import { api } from "../api";
   import { appearances, type Appearance } from "../appearance";
   import type { SettingsProps } from "../display";
@@ -19,71 +22,91 @@
   const config = $derived(snapshot.config),
     kb = $derived(config.keyboard),
     c = $derived(snapshot.capabilities);
+  const controls = $derived(keyboardControls(c, kb.effect));
+  const labels = $derived({
+    static: $ui.steady, breathing: $ui.breathing, wave: $ui.wave, off: $ui.off,
+  });
+  function save(keyboard: KeyboardConfig) {
+    const wasMock = snapshot.is_mock;
+    return write(async () => keyboardResponse(await api.setKeyboard(keyboard), wasMock), "keyboard");
+  }
+  function firstColor(input: HTMLInputElement) {
+    const zones: KeyboardConfig["zones"] = [...kb.zones];
+    zones[0] = pickedColor(input, zones[0]);
+    void save({ ...kb, zones });
+  }
 </script>
 
 <div class="stack">
-  <h1>Klavye & Cihaz</h1>
-  {#if c.has_four_zone_rgb}
+  <h1>{$ui.device}</h1>
+  {#if controls.modes.length}
     <section class="box">
-      <h2>Klavye aydınlatması</h2>
-      <KeyboardVisualizer
-        {kb}
-        disabled={locked}
-        onchange={(v) => write(() => api.setKeyboard(v))}
-      />
+      <h2>{$ui.lighting}</h2>
+      <small>{snapshot.is_mock ? $ui.keyboardSimulation : $ui.keyboardPreference}</small>
+      {#if !controls.supported}
+        <small role="status">{$ui.unavailableEffect}</small>
+      {:else if kb.effect === "static"}
+        <KeyboardVisualizer {kb} disabled={locked} onchange={save} />
+      {:else if kb.effect === "breathing"}
+        <label class="row">
+          <div>{$ui.firstColor}<small>{$ui.breathingHint}</small></div>
+          <input type="color" disabled={locked} value={hexColor(kb.zones[0])}
+            onchange={(e) => firstColor(e.currentTarget)} />
+        </label>
+      {:else if kb.effect === "wave"}
+        <small>{$ui.waveHint}</small>
+      {/if}
       <div class="pair">
-        <RangeSlider
-          label="Klavye parlaklığı"
-          min={0}
-          max={100}
-          value={kb.brightness}
-          disabled={locked}
-          onchange={(brightness) =>
-            write(() => api.setKeyboard({ ...kb, brightness }))}
-        />
-        <div class="between">
-          Efekt<Segments
-            label="Efekt"
-            options={{
-              static: "Sabit",
-              breathing: "Nefes",
-              wave: "Dalga",
-              off: "Kapalı",
-            }}
-            value={kb.effect}
+        {#if controls.brightness}
+          <RangeSlider
+            label={$ui.kbBrightness}
+            min={0}
+            max={100}
+            value={kb.brightness}
             disabled={locked}
-            onchange={(effect) =>
-              write(() => api.setKeyboard({ ...kb, effect }))}
+            onchange={(brightness) => save({ ...kb, brightness })}
           />
+        {/if}
+        <div class="between">
+          {$ui.effect}
+          <div class="segments" role="group" aria-label={$ui.effect}>
+            {#each controls.modes as effect}
+              <button disabled={locked} aria-pressed={kb.effect === effect}
+                onclick={() => save({ ...kb, effect })}>
+                {labels[effect]}
+              </button>
+            {/each}
+          </div>
         </div>
       </div>
-      <ToggleSwitch
-        label="30 saniye kullanılmadığında ışığı söndür"
-        disabled={locked}
-        checked={kb.timeout_30s}
-        onchange={(timeout_30s) =>
-          write(() => api.setKeyboard({ ...kb, timeout_30s }))}
-      />
+      {#if controls.timeout}
+        <ToggleSwitch
+          label={$ui.timeout}
+          disabled={locked}
+          checked={kb.timeout_30s}
+          onchange={(timeout_30s) => save({ ...kb, timeout_30s })}
+        />
+      {/if}
     </section>
   {/if}
   <section class="box">
-    <h2>Donanım ve görünüm</h2>
+    <h2>{$ui.appearance}</h2>
     {#if c.has_usb_off_charging}
       <div class="row">
         <div>
-          Kapalıyken USB şarjı<small>
-            Pil seçilen seviyeye düştüğünde şarjı durdurur.
+          {$ui.usb}<small>
+            {$ui.usbHint}
           </small>
         </div>
         <Segments
-          label="Kapalıyken USB şarjı"
+          label={$ui.usb}
           disabled={locked}
           value={config.usb_off_charging}
           options={{
-            off: "Kapalı",
-            limit10: "%10",
-            limit20: "%20",
-            limit30: "%30",
+            off: $ui.off,
+            limit10: $ui.pct(10),
+            limit20: $ui.pct(20),
+            limit30: $ui.pct(30),
           }}
           onchange={(v) => write(() => api.setUsbOffCharging(v))}
         />
@@ -96,14 +119,14 @@
         onchange={(v) => write(() => api.setLcdOverdrive(v))}
       />{/if}
     {#if c.has_boot_sound}<ToggleSwitch
-        label="Açılış sesi"
+        label={$ui.boot}
         checked={config.boot_sound}
         disabled={locked}
         onchange={(v) => write(() => api.setBootSound(v))}
       />{/if}
     <div class="row">
-      Tema
-      <div class="segments" role="group" aria-label="Tema">
+      {$ui.theme}
+      <div class="segments" role="group" aria-label={$ui.theme}>
         {#each appearances as theme}
           <button
             class="flex"
@@ -111,7 +134,7 @@
             aria-pressed={appearance === theme.id}
             onclick={() => chooseAppearance(theme.id)}
           >
-            <span style:background={theme.swatch}></span>{theme.label}
+            <span style:background={theme.swatch}></span>{$ui.themes[theme.id]}
           </button>
         {/each}
       </div>

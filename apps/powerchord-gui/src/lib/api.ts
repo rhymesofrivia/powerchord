@@ -13,6 +13,7 @@ import type {
 } from "./types";
 
 export const api = {
+  setTrayLanguage: (english: boolean) => invoke<void>("set_tray_language", { english }),
   getState: () => invoke<GuiStateResponse>("get_state"),
   setChord: (chord: ChordId) => invoke<GuiStateResponse>("set_chord", { chord }),
   setFanMode: (mode: FanMode) => invoke<GuiStateResponse>("set_fan_mode", { mode }),

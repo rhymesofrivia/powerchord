@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { hexColor, pickedColor } from "../keyboard";
+  import { ui } from "../i18n";
   import type { KeyboardConfig } from "../types";
   let {
     kb,
@@ -9,7 +11,7 @@
     disabled: boolean;
     onchange: (v: KeyboardConfig) => void;
   } = $props();
-  const names = ["Sol / WASD", "Orta sol", "Orta sağ", "Sağ / Numpad"];
+  const names = $derived($ui.zones);
   const rows = [
     "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del Prt Home End PgUp PgDn",
     "é 1 2 3 4 5 6 7 8 9 0 * - Sil:2 Num / × −",
@@ -50,7 +52,7 @@
   <svg viewBox="0 0 760 204" aria-hidden="true">
     {#each keys.filter((key) => key.name !== "skip") as k}
       <g
-        style:color={kb.zones[k.zone]}
+        style:color={hexColor(kb.zones[k.zone])}
         opacity={kb.effect === "off" ? 0.24 : 0.35 + kb.brightness * 0.0065}
       >
         <rect
@@ -70,7 +72,7 @@
           font-size="11"
           fill="currentColor"
         >
-          {k.name === "_" ? "" : k.name}
+          {k.name === "_" ? "" : k.name === "Sil" ? $ui.backspace : k.name}
         </text>
       </g>
     {/each}
@@ -80,7 +82,7 @@
       class="zone"
       {disabled}
       style:left={25 * i + "%"}
-      aria-label={name + " rengini değiştir"}
+      aria-label={$ui.changeColor(name)}
       onclick={() => {
         active = i;
         inputs[i].click();
@@ -94,16 +96,16 @@
       <input
         type="color"
         bind:this={inputs[i]}
-        value={kb.zones[i]}
+        value={hexColor(kb.zones[i])}
         {disabled}
         onfocus={() => (active = i)}
-        onchange={(e) => color(i, e.currentTarget.value)}
+        onchange={(e) => color(i, pickedColor(e.currentTarget, kb.zones[i]))}
       />{name}
     </label>
   {/each}
 </div>
 <div class="between">
-  <small>{names[active]} · {kb.zones[active]}</small>
+  <small>{names[active]} · {hexColor(kb.zones[active]) ?? "—"}</small>
   <button
     class="action"
     {disabled}
@@ -112,7 +114,7 @@
       onchange({ ...kb, zones: [c, c, c, c] });
     }}
   >
-    Tüm bölgelere uygula
+    {$ui.allZones}
   </button>
 </div>
 

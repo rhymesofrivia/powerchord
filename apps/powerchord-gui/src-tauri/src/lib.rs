@@ -334,28 +334,59 @@ fn show_or_create_main_window(app: &AppHandle) {
     }
 }
 
-fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let item_low = MenuItem::with_id(app, "mode_low", "Düşük Mod", true, None::<&str>)?;
-    let item_medium = MenuItem::with_id(app, "mode_medium", "Orta Mod", true, None::<&str>)?;
-    let item_max = MenuItem::with_id(app, "mode_max", "Maksimum Mod", true, None::<&str>)?;
-    let item_max_llm =
-        MenuItem::with_id(app, "mode_max_llm", "Maksimum (LLM)", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let item_show = MenuItem::with_id(app, "show", "PowerChord'u Göster", true, None::<&str>)?;
-    let item_quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
+// Mirror the WebView preference for --tray launches that never start WebKit.
+const TRAY_LABELS: [(&str, &str, &str); 6] = [
+    ("mode_low", "Düşük Mod", "Low Mode"),
+    ("mode_medium", "Orta Mod", "Medium Mode"),
+    ("mode_max", "Maksimum Mod", "Maximum Mode"),
+    ("mode_max_llm", "Maksimum (LLM)", "Maximum (LLM)"),
+    ("show", "PowerChord'u Göster", "Show PowerChord"),
+    ("quit", "Çıkış", "Quit"),
+];
 
-    let menu = Menu::with_items(
-        app,
-        &[
-            &item_low,
-            &item_medium,
-            &item_max,
-            &item_max_llm,
-            &sep,
-            &item_show,
-            &item_quit,
-        ],
-    )?;
+struct TrayItems(Vec<MenuItem<tauri::Wry>>);
+
+fn tray_english(app: &AppHandle) -> bool {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join("tray-locale")).ok())
+        .as_deref()
+        == Some("en")
+}
+
+#[tauri::command]
+fn set_tray_language(app: AppHandle, english: bool) -> Result<(), String> {
+    if let Some(items) = app.try_state::<TrayItems>() {
+        for (item, (_, tr, en)) in items.0.iter().zip(TRAY_LABELS) {
+            item.set_text(if english { en } else { tr })
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    if tray_english(&app) != english {
+        let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("tray-locale"), if english { "en" } else { "tr" })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let english = tray_english(app);
+    let items = TRAY_LABELS
+        .into_iter()
+        .map(|(id, tr, en)| {
+            MenuItem::with_id(app, id, if english { en } else { tr }, true, None::<&str>)
+        })
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let menu = Menu::new(app)?;
+    for item in &items {
+        if item.id().as_ref() == "show" {
+            menu.append(&PredefinedMenuItem::separator(app)?)?;
+        }
+        menu.append(item)?;
+    }
 
     let mut builder = TrayIconBuilder::with_id("powerchord-tray")
         .menu(&menu)
@@ -408,6 +439,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     }
 
     let _tray = builder.build(app)?;
+    app.manage(TrayItems(items));
     Ok(())
 }
 
@@ -437,6 +469,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            set_tray_language,
             set_chord,
             set_fan_mode,
             set_dgpu_tgp_limit,

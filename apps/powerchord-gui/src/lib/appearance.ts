@@ -2,12 +2,12 @@ import type { ThemeId } from "./types";
 
 // The two Nitro finishes share one daemon theme. Keep the choice on this desktop.
 export type Appearance = ThemeId | "graphite";
-export const appearances: { id: Appearance; label: string; swatch: string }[] =
+export const appearances: { id: Appearance; swatch: string }[] =
   [
-    { id: "graphite", label: "Grafit", swatch: "#82cabc" },
-    { id: "slate-dark", label: "Gece mavisi", swatch: "#9aaeff" },
-    { id: "nitro-clean", label: "Tutulma", swatch: "#ffad60" },
-    { id: "daylight", label: "Gün ışığı", swatch: "#fff" },
+    { id: "graphite", swatch: "#82cabc" },
+    { id: "slate-dark", swatch: "#9aaeff" },
+    { id: "nitro-clean", swatch: "#ffad60" },
+    { id: "daylight", swatch: "#fff" },
   ];
 
 export type Finish = "graphite" | "nitro-clean";

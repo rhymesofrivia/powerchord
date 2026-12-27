@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import { fanReading, temperature } from "../hardware";
   import { api } from "../api";
   import type { FanCurve } from "../types";
-  import { profiles, type SettingsProps } from "../display";
+  import type { SettingsProps } from "../display";
 
   import Rotor from "./Rotor.svelte";
   import RangeSlider from "./RangeSlider.svelte";
@@ -13,14 +14,8 @@
     t = $derived(snapshot.telemetry);
   const control = $derived(t.sensors?.fan_control);
   const dual = $derived(c.has_independent_fans && c.has_dgpu);
-  const options = {
-    auto: "Otomatik",
-    max: "Tam hız",
-    manual: "Manuel",
-    custom: "Özel eğri",
-  };
-  type Mode = keyof typeof options;
-  const modes = Object.keys(options) as Mode[];
+  const modes = ["auto", "max", "manual", "custom"] as const;
+  type Mode = typeof modes[number];
   type Pair = { cpu: FanCurve; gpu: FanCurve };
   type Manual = { base: Pair; applied: Pair };
   const storageKey = () =>
@@ -112,9 +107,9 @@
 
 <section class="box">
   <div class="between controls">
-    <h1>{profiles[p.id]} profili</h1>
-    <span class="muted">Fan modu</span>
-    <div class="modes" role="group" aria-label="Fan kontrolü">
+    <h1>{$ui.profile($ui.profiles[p.id])}</h1>
+    <span class="muted">{$ui.fanMode}</span>
+    <div class="modes" role="group" aria-label={$ui.fanControl}>
       {#each modes as id}
         <button
           disabled={locked ||
@@ -124,13 +119,13 @@
           aria-pressed={view === id}
           onclick={() => select(id)}
         >
-          {options[id]}
+          {$ui.fanModes[id]}
         </button>
       {/each}
     </div>
   </div>
   {#if control && ["fallback", "failed", "unconfirmed"].includes(control.state)}
-    <small role="status">{control.state === "fallback" ? "Fanlar otomatik modda." : "Fan ayarı doğrulanamadı."} {control.reason ?? ""}</small>
+    <small role="status">{control.state === "fallback" ? $ui.autoFans : $ui.unconfirmed} {control.reason ?? ""}</small>
   {/if}
   {#snippet gauge(title: string, chip: "cpu" | "gpu", tone: string)}
     {const fan = $derived(fanReading(t, chip))}
@@ -168,19 +163,19 @@
       <b>{title}</b>
       <div class="rpm">{fan.rpm ?? "—"} <em>RPM</em></div>
       <div class="metrics">
-        <span>{chip === "gpu" && t.dgpu_power_state === "d3-cold" ? "Uykuda" : temp === null ? "—" : temp.toFixed(1) + " °C"}</span>
-        <span>{fan.pct === null ? "—" : "%" + fan.pct}</span>
+        <span>{chip === "gpu" && t.dgpu_power_state === "d3-cold" ? $ui.sleep : temp === null ? "—" : $ui.decimal(temp) + " °C"}</span>
+        <span>{fan.pct === null ? "—" : $ui.pct(fan.pct)}</span>
       </div>
     </div>
   {/snippet}
   <div class="fans">
     {@render gauge(
-      dual ? "CPU fanı" : "Sistem fanı",
+      dual ? $ui.cpuFan : $ui.systemFan,
       "cpu",
       "var(--accent)",
     )}
     {#if dual}{@render gauge(
-        "GPU fanı",
+        $ui.gpuFan,
         "gpu",
         "var(--other)",
       )}{/if}
@@ -188,13 +183,12 @@
   {#if c.has_custom_fan_curve && view === "manual"}
     <div class="manual">
       <small>
-        Minimum hızı belirle. Sıcaklık arttığında eğri daha yüksek hız
-        isteyebilir. Özel eğriye dönünce önceki ayarlar geri gelir.
+        {$ui.minimumHint}
       </small>
       {#if preview}
         <div class="pair">
           <RangeSlider
-            label="CPU alt sınırı"
+            label={$ui.cpuMin}
             value={cpu}
             min={matching?.base.cpu.points[0]?.speed_pct ??
               curves.cpu.points[0]?.speed_pct ??
@@ -206,7 +200,7 @@
             }}
           />
           {#if dual}<RangeSlider
-              label="GPU alt sınırı"
+              label={$ui.gpuMin}
               value={gpu}
               min={matching?.base.gpu.points[0]?.speed_pct ??
                 curves.gpu.points[0]?.speed_pct ??
@@ -219,21 +213,21 @@
             />{/if}
         </div>
         <div class="between">
-          <button onclick={() => (preview = false)}>Vazgeç</button><button
+          <button onclick={() => (preview = false)}>{$ui.cancel}</button><button
             class="action"
             disabled={locked}
             onclick={apply}
           >
-            Sınırları uygula
+            {$ui.applyLimits}
           </button>
         </div>
       {:else}
         <div class="between">
           <b>
-            CPU %{curves.cpu.points[0]?.speed_pct}{#if dual}
-              · GPU %{curves.gpu.points[0]?.speed_pct}{/if}
+            CPU {$ui.pct(curves.cpu.points[0]?.speed_pct)}{#if dual}
+              · GPU {$ui.pct(curves.gpu.points[0]?.speed_pct)}{/if}
           </b><button class="action" disabled={locked} onclick={edit}>
-            Düzenle
+            {$ui.edit}
           </button>
         </div>
       {/if}
@@ -241,7 +235,7 @@
   {:else if c.has_custom_fan_curve && view === "custom"}
     <div class="pair">
       <FanCurveEditor
-        title="CPU eğrisi"
+        title={$ui.cpuCurve}
         curve={p.cpu_fan_curve}
         currentTemp={temperature(t, "cpu")}
         disabled={locked}
@@ -249,7 +243,7 @@
           write(() => api.setFanCurves(p.id, v, p.gpu_fan_curve))}
       />
       {#if dual}<FanCurveEditor
-          title="GPU eğrisi"
+          title={$ui.gpuCurve}
           curve={p.gpu_fan_curve}
           currentTemp={temperature(t, "gpu")}
           asleep={t.dgpu_power_state === "d3-cold"}
@@ -261,7 +255,7 @@
     </div>
   {/if}
   {#if storageError}<small role="alert">
-      Önceki eğri yalnızca bu oturumda geri yüklenebilir.
+      {$ui.sessionOnly}
     </small>{/if}
 </section>
 

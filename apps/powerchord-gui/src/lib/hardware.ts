@@ -1,3 +1,4 @@
+import { dictionaries } from "./i18n.ts";
 import type { ChordProfile, SystemSnapshot, TelemetrySnapshot } from "./types";
 
 type Chip = "cpu" | "gpu";
@@ -28,10 +29,10 @@ export function panelRates(s: SystemSnapshot): Record<string, string> {
   return result;
 }
 
-export function panelReading(t: TelemetrySnapshot) {
+export function panelReading(t: TelemetrySnapshot, m = dictionaries.tr) {
   const mhz = t.display?.report?.observed?.refresh_mhz;
   const hz = mhz ? mhz / 1000 : t.display ? null : t.active_refresh_hz;
-  return hz ? hz.toLocaleString("tr-TR", { maximumFractionDigits: 3 }) + " Hz" : "Bilinmiyor";
+  return hz ? m.number(hz) + " Hz" : m.unknown;
 }
 
 export function profileWatts(s: SystemSnapshot, p: ChordProfile) {
@@ -42,7 +43,7 @@ export function profileWatts(s: SystemSnapshot, p: ChordProfile) {
     ? p.dgpu_tgp_limit_w : null;
 }
 
-export function gpuLimit(s: SystemSnapshot) {
+export function gpuLimit(s: SystemSnapshot, m = dictionaries.tr) {
   const p = s.config.profiles[s.active_chord];
   const state = s.controls?.controls.find(c => c.id === "gpu-power-limit");
   const watts = (v: unknown) =>
@@ -55,17 +56,12 @@ export function gpuLimit(s: SystemSnapshot) {
   const valid = s.capabilities.has_dgpu_tgp_control && min > 0 && max > min;
   const target = [requested, observed].find(v => v !== null && v >= min && v <= max);
   const slider = valid && target != null ? { min, max, value: Math.round(target) } : null;
-  const labels: Record<string, string> = {
-    "firmware-default": "Üretici ayarı", applied: "Uygulandı", deferred: "Bekliyor",
-    unsupported: "Güç sınırı ayarlanamıyor", rejected: "Hedef reddedildi",
-    mismatch: "Hedefle eşleşmiyor", failed: "Uygulanamadı", unverified: "Doğrulanamadı",
-    "read-only": "Salt okunur", "observed-only": "Yalnızca ölçüm",
-  };
+  const labels: Record<string, string> = m.statuses;
   const note = [
-    requested && "Hedef " + requested + " W",
-    applied && applied !== observed && "Uygulanan " + applied + " W",
-    observed && "Okunan " + observed + " W",
-    labels[state?.status ?? ""] ?? (!slider ? "Güç sınırı ayarlanamıyor" : null),
+    requested && m.target + " " + m.number(requested) + " W",
+    applied && applied !== observed && m.applied + " " + m.number(applied) + " W",
+    observed && m.observed + " " + m.number(observed) + " W",
+    labels[state?.status ?? ""] ?? (!slider ? m.statuses.unsupported : null),
   ].filter(Boolean).join(" · ");
   return { slider, requested, applied, observed, note, reason: state?.reason };
 }
@@ -90,25 +86,24 @@ export function gpuClockCap(s: SystemSnapshot) {
   };
 }
 
-export function batteryInfo(s: SystemSnapshot) {
+export function batteryInfo(s: SystemSnapshot, m = dictionaries.tr) {
   const b = s.is_mock ? undefined : s.controls?.battery;
   const limit = b?.charge_limit;
   const threshold = s.is_mock || limit?.kind === "percent-threshold";
   const enabled = limit ? limit.enabled : s.config.battery_charge_limit_80;
-  const label = threshold ? "%80 pil koruma sınırı" : "Üretici pil koruması";
+  const label = threshold ? m.threshold : m.vendorLimit;
   const pct = b ? b.pct : s.telemetry.battery_pct;
   const power = b ? b.power_w : s.telemetry.battery_power_w;
   const ac = b ? b.external_power : s.telemetry.on_ac_power;
   const hours = s.telemetry.estimated_hours_remaining;
-  const flow = power == null ? "" : Math.abs(power).toFixed(1) + " W";
+  const flow = power == null ? "" : m.decimal(Math.abs(power)) + " W";
   return {
     label, enabled, units: b?.units.filter(u => u.present) ?? [],
-    pct: pct == null ? "—" : "%" + Math.round(pct),
+    pct: pct == null ? "—" : m.pct(Math.round(pct)),
     ac, flow,
-    remaining: ac == null ? "Kaynak bilinmiyor" : ac ? "Fişte" :
-      [flow, hours == null ? "" : "~" + hours.toFixed(1) + " sa"].filter(Boolean).join(" · ") || "—",
-    summary: (threshold ? "%" + (limit?.percent ?? 80) + " sınırı" : "Pil koruması") +
-      (enabled == null ? " belirsiz" : enabled ? " açık" : " kapalı"),
+    remaining: ac == null ? m.unknownSource : ac ? m.plugged :
+      [flow, hours == null ? "" : "~" + m.decimal(hours) + m.hours].filter(Boolean).join(" · ") || "—",
+    summary: m.protection(threshold ? limit?.percent ?? 80 : null, enabled),
   };
 }
 
