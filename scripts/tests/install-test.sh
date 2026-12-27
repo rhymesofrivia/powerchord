@@ -151,6 +151,8 @@ run_uninstall() { "$repo/scripts/uninstall.sh" "$@" >"$tmp/output" 2>&1; }
 installed_version() { cat "$POWERCHORD_TEST_ROOT/usr/bin/powerchordd" 2>/dev/null || echo none; }
 expect_clean() {
   [[ $(installed_version) == none ]] || fail "files are left behind"
+  [[ ! -e $POWERCHORD_TEST_ROOT/usr/share/licenses/powerchord/LICENSE-MIT &&
+    ! -e $POWERCHORD_TEST_ROOT/usr/share/licenses/powerchord/LICENSE-APACHE ]] || fail "licenses are left behind"
   [[ ! -e $POWERCHORD_TEST_ROOT/var/lib/powerchord ]] || fail "state is left behind"
   expect powerchordd.service ""
 }
@@ -229,10 +231,18 @@ expect_clean
 
 begin failed-upgrade-returns-to-the-old-version
 run_install || fail "install"
+license_dir=$POWERCHORD_TEST_ROOT/usr/share/licenses/powerchord
+for license in LICENSE-MIT LICENSE-APACHE; do
+  cmp "$repo/$license" "$license_dir/$license" || fail "wrong or missing $license"
+  printf 'previous %s\n' "$license" >"$license_dir/$license"
+done
 version 2
 unit "$TLP" installed active
 FAIL_ON="restart powerchordd.service" run_install && fail "upgrade succeeded"
 [[ $(installed_version) == 1 ]] || fail "old version not restored"
+for license in LICENSE-MIT LICENSE-APACHE; do
+  [[ $(cat "$license_dir/$license") == "previous $license" ]] || fail "$license not restored"
+done
 expect powerchordd.service "enabled active"
 expect "$PPD" "installed enabled masked"
 expect "$TLP" "installed active"

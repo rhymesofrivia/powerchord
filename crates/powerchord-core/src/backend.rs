@@ -25,6 +25,8 @@ pub enum CoreError {
     Unsupported(String),
     #[error("Salt-okunur mod: {0}")]
     ReadOnly(String),
+    #[error("RGB komutu kabul edildi ancak sonucu doğrulanmadı; klavye zaman aşımı ayarlanamadı: {0}")]
+    KeyboardTimeoutAfterRgb(#[source] Box<CoreError>),
     #[error("process {0} not found")]
     ProcessNotFound(u32),
     #[error("PowerChord kapanıyor; istek uygulanmadı")]

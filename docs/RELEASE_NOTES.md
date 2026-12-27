@@ -38,6 +38,11 @@ These notes cover changes since the earlier [handoff](HANDOFF.md). See the
 - A profile asking for 165 Hz changes nothing on a panel without that rate. `allow_nearest_rate = true` below `[display]` restores the old behavior.
 - The refresh rate control appears once the desktop session has reported a panel with more than one rate.
 
+**Desktop and keyboard**
+- The GUI and tray support Turkish and English and remember the selected language.
+- The desktop app reconnects automatically when the real daemon is unavailable. Controls are locked and previous readings are marked stale. A change without a daemon reply is shown as unconfirmed and is never retried automatically. [Simulation is a developer opt-in](GUIDE.md#try-a-local-model-workload).
+- Four-zone controls follow the daemon's per-zone, effects and timeout capabilities. If RGB is accepted and the timeout step fails, the app reports that partial outcome and keeps the previous saved preference.
+
 **Access**
 - Settings need an active local session. SSH needs `sudo`.
 - `sudo powerchord` refuses a daemon run by a regular user.
@@ -52,8 +57,8 @@ These notes cover changes since the earlier [handoff](HANDOFF.md). See the
 
 - Earlier physical results are scoped to the model, driver and commit in the
   [evidence record](COMPATIBILITY.md#evidence-record). Candidate fan recovery
-  and four-zone lighting writes still need physical acceptance. TR/EN GUI
-  implementation and acceptance are open.
+  and four-zone lighting writes still need physical acceptance. The packaged
+  GUI and tray still need the desktop accessibility and upgrade checks.
 - The AN16-41 RTX 4060 mobile VBIOS has refused explicit watt-limit writes. An
   external monitor or active client can keep the discrete GPU awake. The Acer
   keyboard color preview shows settings because the driver exposes no

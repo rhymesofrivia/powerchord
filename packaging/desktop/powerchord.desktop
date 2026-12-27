@@ -8,4 +8,4 @@ Exec=/usr/bin/powerchord-gui
 Icon=powerchord
 StartupWMClass=powerchord-gui
 Terminal=false
-Categories=System;Settings;HardwareSettings;
+Categories=Settings;HardwareSettings;

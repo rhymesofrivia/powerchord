@@ -47,7 +47,7 @@ package_powerchord-acer-wmi-dkms() {
   install=powerchord-acer-wmi-dkms.install
   cd "$srcdir/powerchord"
   install -Dm644 -t "$pkgdir/usr/src/powerchord-acer-wmi-$pkgver" \
-    drivers/powerchord-acer-wmi/{dkms.conf,Makefile,powerchord_acer_wmi.c}
+    drivers/powerchord-acer-wmi/{LICENSE,dkms.conf,Makefile,powerchord_acer_wmi.c}
   install -Dm644 packaging/modprobe.d/powerchord-acer.conf \
     "$pkgdir/usr/lib/modprobe.d/powerchord-acer.conf"
 }

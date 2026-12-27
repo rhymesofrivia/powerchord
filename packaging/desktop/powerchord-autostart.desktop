@@ -5,4 +5,4 @@ Comment=Manage laptop power profiles and cooling
 Exec=/usr/bin/powerchord-gui --minimized
 Icon=powerchord
 Terminal=false
-Categories=System;Settings;HardwareSettings;
+Categories=Settings;HardwareSettings;

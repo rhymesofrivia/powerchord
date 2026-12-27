@@ -154,6 +154,11 @@
     tab = ids[(next[e.key] + ids.length) % ids.length];
     document.getElementById(tab)?.focus();
   }
+  async function openBattery() {
+    tab = "battery";
+    await tick();
+    document.getElementById("section-content")?.focus();
+  }
   let locked = $derived(busy || offline || !!snapshot?.read_only);
 </script>
 
@@ -170,6 +175,7 @@
             {id}
             role="tab"
             aria-selected={id === tab}
+            aria-controls={id === tab ? "section-content" : undefined}
             tabindex={id === tab ? 0 : -1}
             onclick={() => (tab = id)}
             onkeydown={(e) => navigate(e, i)}
@@ -235,7 +241,7 @@
         <button
           class="readout"
           aria-label={$ui.openBattery}
-          onclick={() => (tab = "battery")}
+          onclick={openBattery}
         >
           <span class="between">
             <span class="flex"><Icon name="battery" />{$ui.battery}</span><b>
@@ -253,7 +259,7 @@
           <button
             class="readout"
             aria-label={$ui.openGpu}
-            onclick={() => (tab = "battery")}
+            onclick={openBattery}
           >
             <span class="between">
               <span class="flex"><Icon name="gpu" />GPU</span>{gpuName(
@@ -279,7 +285,7 @@
   </aside>
   {#if snapshot}
     {#key tab}
-      <div class="content" role="tabpanel" aria-labelledby={tab}>
+      <div id="section-content" class="content" role="tabpanel" aria-labelledby={tab} tabindex="0">
         {#if offline || error}<div role="alert" class="between notice">
             {#if offline}
               <div>
@@ -300,7 +306,7 @@
               </button>{/if}
           </div>{/if}
         {#if tab === "overview"}
-          <OverviewTab {snapshot} {history} inspect={() => (tab = "battery")} />
+          <OverviewTab {snapshot} {history} inspect={openBattery} />
         {:else if tab === "performance"}
           {#key snapshot.active_chord}<PerformanceTab
               {snapshot}
@@ -519,6 +525,9 @@
       var(--scene, none) right top/90% 440px no-repeat,
       radial-gradient(ellipse 95% 340px at 0% -70px, var(--tint), transparent),
       var(--bg);
+  }
+  .content:focus-visible {
+    outline-offset: -2px;
   }
   .content > .notice {
     overflow-wrap: anywhere;

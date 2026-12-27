@@ -123,7 +123,7 @@ test("opt-in GPU clock cap stays separate from wattage and defaults off", () => 
   assert.equal(cap.value, 2250);
 });
 
-test("language changes immediately, survives reload and falls back safely", () => {
+test("language changes immediately, survives reload and falls back safely", async () => {
   const saved = new Map();
   globalThis.window = { localStorage: {
     getItem: key => saved.get(key),
@@ -135,10 +135,16 @@ test("language changes immediately, survives reload and falls back safely", () =
     selectLocale("en");
     assert.equal(get(ui).overview, "Overview");
     assert.equal(readLocale(), "en");
+    const englishReload = await import("../src/lib/i18n.ts?reload=en");
+    assert.equal(get(englishReload.locale), "en");
+    assert.equal(get(englishReload.ui).openBattery, "Open battery settings");
     selectLocale("invalid");
     assert.equal(readLocale(), "en");
     selectLocale("tr");
     assert.equal(readLocale(), "tr");
+    const turkishReload = await import("../src/lib/i18n.ts?reload=tr");
+    assert.equal(get(turkishReload.locale), "tr");
+    assert.equal(get(turkishReload.ui).openBattery, "Pil ayarlarını aç");
     saved.set("powerchord.locale", "invalid");
     assert.equal(readLocale(), "tr");
     Object.defineProperty(window, "localStorage", { get() { throw Error("blocked"); } });

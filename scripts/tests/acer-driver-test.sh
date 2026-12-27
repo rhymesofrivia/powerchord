@@ -102,6 +102,7 @@ run --force || fail "--force"
 
 begin install-and-rollback Acer
 run || fail "install"
+cmp "$repo/drivers/powerchord-acer-wmi/LICENSE" "$(source_copy)/LICENSE" || fail "wrong or missing driver license"
 [[ $(loaded) == powerchord_acer_wmi ]] || fail "loaded: $(loaded)"
 blacklisted || fail "not blacklisted"
 if grep -q "too early" "$LOG"; then fail "blacklisted before the build"; fi
@@ -131,8 +132,10 @@ unset DAMX
 begin failed-upgrade-keeps-the-old-driver Acer
 run || fail "install"
 touch "$(source_copy)/old"
+echo "previous license" >"$(source_copy)/LICENSE"
 FAIL_ON="dkms build*" run && fail "upgrade succeeded"
 [[ -e $(source_copy)/old ]] || fail "old sources lost"
+[[ $(cat "$(source_copy)/LICENSE") == "previous license" ]] || fail "old license lost"
 [[ $(loaded) == powerchord_acer_wmi ]] || fail "old driver not loaded"
 blacklisted || fail "blacklist lost"
 run --rollback || fail "rollback"

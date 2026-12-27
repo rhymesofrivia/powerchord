@@ -41,6 +41,10 @@ stop at the first unexpected result. Keep a second terminal available for
 - [x] **Fixtures.** Cover the Turkish default, switching both ways, saved
   locale and fallback for invalid or inaccessible storage, localized
   measurements and selected accessibility strings.
+- [x] **Offline and simulated IPC.** A normal GUI rejects mock snapshots
+  and simulation commands. Cover missing sockets, a dropped write reply,
+  and reconnecting through a private socket. A developer session can use an
+  explicitly selected mock daemon.
 - [ ] **Desktop acceptance.** Switch TR → EN → TR in the packaged GUI, fully
   quit from the tray and reopen in each selected locale, and check that the
   locale persists through upgrade. Exercise all tabs, dialogs and tray
@@ -58,7 +62,9 @@ stop at the first unexpected result. Keep a second terminal available for
 - [x] **Fixtures and simulation.** Cover zone order and sysfs payloads for
   Static, Breathing, Wave and Off, brightness clamping, timeout and saved
   preferences. Exercise missing attributes, read-only rejection, invalid
-  colors, failed writes and old daemon snapshots.
+  colors, failed writes and old daemon snapshots. If RGB is accepted and
+  the timeout step fails, report the partial outcome and keep the saved
+  preference. Release CLI and mock daemon exchange validated RGB requests.
 - [ ] **Physical acceptance.** On supported four-zone hardware, set four
   distinct colors, change one zone at a time and confirm physical zone
   order, channel accuracy (red, green, blue and white) and that other

@@ -1220,7 +1220,11 @@ fn keyboard_write_failures_keep_saved_preferences_and_allow_retry() {
 
     fault::clear();
     fault::inject(&timeout, fault::Fault::Ignore);
-    assert!(b.set_keyboard(keyboard.clone()).is_err());
+    assert!(matches!(
+        b.set_keyboard(keyboard.clone()),
+        Err(CoreError::KeyboardTimeoutAfterRgb(_))
+    ));
+    assert_eq!(fault::writes("per_zone_mode").len(), 1);
     assert_eq!(
         control(&b, control_id::KEYBOARD).status,
         ControlStatus::Failed

@@ -58,9 +58,6 @@ pub trait VendorExtension: Send {
     fn set_boot_sound(&mut self, _: bool, _: bool) -> Result<(), CoreError> {
         Err(unsupported())
     }
-    fn has_keyboard_timeout(&self) -> bool {
-        false
-    }
     fn set_keyboard(&mut self, _: &KeyboardConfig, _: bool) -> Result<(), CoreError> {
         Err(unsupported_keyboard())
     }
@@ -311,7 +308,7 @@ impl VendorExtension for AcerNitroExtension {
             caps.has_four_zone_rgb = true;
         }
         caps.has_keyboard_effects = Some(self.rgb_file("four_zone_mode").is_some());
-        caps.has_keyboard_timeout = Some(self.has_keyboard_timeout());
+        caps.has_keyboard_timeout = Some(self.keyboard_timeout_file().is_some());
     }
 
     fn charge_limit_info(&self) -> Option<ChargeLimitInfo> {
@@ -424,14 +421,10 @@ impl VendorExtension for AcerNitroExtension {
         self.write_toggle(control_id::BOOT_SOUND, "boot_animation_sound", value, read_only)
     }
 
-    fn has_keyboard_timeout(&self) -> bool {
-        self.keyboard_timeout_file().is_some()
-    }
-
     fn set_keyboard(
         &mut self,
         keyboard: &KeyboardConfig,
-        read_only: bool,
+        timeout_changed: bool,
     ) -> Result<(), CoreError> {
         let file = match keyboard.effect {
             RgbEffect::Static | RgbEffect::Off => "per_zone_mode",
@@ -443,8 +436,11 @@ impl VendorExtension for AcerNitroExtension {
         let path = self.rgb_file(file).ok_or_else(|| {
             CoreError::Unsupported(format!("klavye efekti desteklenmiyor: {file}"))
         })?;
-        if read_only {
-            return Ok(());
+        let timeout_path = self.keyboard_timeout_file();
+        if timeout_changed && timeout_path.is_none() {
+            return Err(CoreError::Unsupported(
+                "klavye zaman aşımı denetimi desteklenmiyor".into(),
+            ));
         }
 
         let brightness = keyboard.brightness.min(100);
@@ -462,12 +458,12 @@ impl VendorExtension for AcerNitroExtension {
             // Kernel requires mode=3, direction!=0, and RGB=0,0,0.
             RgbEffect::Wave => format!("3,5,{brightness},1,0,0,0"),
         };
-        let timeout_path = self.keyboard_timeout_file();
         sysfs_write(&path, &payload)?;
         if let Some(path) = timeout_path {
             let timeout = if keyboard.timeout_30s { "1" } else { "0" };
             if read_trimmed(&path).as_deref() != Some(timeout) {
-                self.write_toggle(control_id::KEYBOARD, "backlight_timeout", timeout, false)?;
+                self.write_toggle(control_id::KEYBOARD, "backlight_timeout", timeout, false)
+                    .map_err(|err| CoreError::KeyboardTimeoutAfterRgb(Box::new(err)))?;
             }
         }
         // We don't confirm the RGB payload against firmware, even when the timeout is confirmed.

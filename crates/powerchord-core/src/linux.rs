@@ -1367,15 +1367,7 @@ impl HardwareBackend for LinuxStandardBackend {
         let result = match self.vendor.as_mut() {
             _ if self.read_only => Err(CoreError::ReadOnly("klavye ayarları yazılmadı".into())),
             None => Err(unsupported_keyboard()),
-            Some(ext)
-                if kb.timeout_30s != self.config.keyboard.timeout_30s
-                    && !ext.has_keyboard_timeout() =>
-            {
-                Err(CoreError::Unsupported(
-                    "klavye zaman aşımı denetimi desteklenmiyor".into(),
-                ))
-            }
-            Some(ext) => ext.set_keyboard(&kb, false),
+            Some(ext) => ext.set_keyboard(&kb, kb.timeout_30s != self.config.keyboard.timeout_30s),
         };
         self.record_vendor_control(control_id::KEYBOARD, &effect, &result);
         result?;

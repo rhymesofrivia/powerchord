@@ -48,10 +48,19 @@ if [[ ! -S $POWERCHORD_SOCKET ]]; then
   exit 1
 fi
 "$bin/powerchord" --socket "$POWERCHORD_SOCKET" mode low >/dev/null
+"$bin/powerchord" --socket "$POWERCHORD_SOCKET" rgb breathing \
+  --color '#A1B2C3' --brightness 75 --timeout off >/dev/null
+if "$bin/powerchord" --socket "$POWERCHORD_SOCKET" rgb static --color red >/dev/null 2>&1; then
+  echo "Invalid mock RGB color was accepted" >&2
+  exit 1
+fi
 "$bin/powerchord" --socket "$POWERCHORD_SOCKET" status --json | python3 -c '
 import json, sys
 snapshot = json.load(sys.stdin)
 if not snapshot["is_mock"] or snapshot["config"]["active_chord"] != "low":
     sys.exit("Mock profile change failed")
+keyboard = snapshot["config"]["keyboard"]
+if keyboard != dict(effect="breathing", zones=["#a1b2c3"] * 4, brightness=75, timeout_30s=False):
+    sys.exit("Mock RGB request did not preserve the normalized settings")
 '
-echo "Verified release binaries and mock CLI/daemon profile change."
+echo "Verified release binaries and mock CLI/daemon profile and RGB changes."

@@ -598,6 +598,25 @@ mod tests {
     }
 
     #[test]
+    fn production_rejects_each_simulation_command_before_connecting() {
+        let socket = TestSocket::new("simulation-commands");
+        for request in [
+            IpcRequest::SetSimHdmi { connected: true },
+            IpcRequest::SetSimDiscordHog { enabled: true },
+            IpcRequest::SetSimAcPower { on_ac: true },
+            IpcRequest::SetSimWorkload {
+                workload: MockWorkload::Gaming,
+            },
+        ] {
+            assert!(matches!(
+                exchange(&socket.0, false, &request),
+                Err(IpcError::Remote(message))
+                    if message == "Simulation requires the developer mock session"
+            ));
+        }
+    }
+
+    #[test]
     fn production_reports_transport_failure_then_reads_a_live_snapshot_on_reconnect() {
         let socket = TestSocket::new("reconnect");
         assert!(exchange(&socket.0, false, &IpcRequest::GetSnapshot).is_err());

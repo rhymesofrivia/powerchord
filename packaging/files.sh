@@ -18,6 +18,8 @@ powerchord_files() {
     "$action" 644 "$icons/$size.png" "/usr/share/icons/hicolor/$size/apps/powerchord.png"
   done
   "$action" 644 "$icons/icon.png" /usr/share/icons/hicolor/256x256/apps/powerchord.png
+  "$action" 644 LICENSE-MIT /usr/share/licenses/powerchord/LICENSE-MIT
+  "$action" 644 LICENSE-APACHE /usr/share/licenses/powerchord/LICENSE-APACHE
   "$action" 644 packaging/desktop/powerchord.desktop /usr/share/applications/powerchord.desktop
   "$action" 644 packaging/desktop/powerchord-autostart.desktop /etc/xdg/autostart/powerchord-autostart.desktop
   "$action" 644 packaging/dbus/powerchord-powerprofiles.conf "$dbus_dir/powerchord-powerprofiles.conf"

@@ -311,7 +311,7 @@ fi
 
 unregister_driver
 # DKMS rebuilds these as root later, so they must not stay owned by the checkout's user.
-install -Dm644 -t "$source_dir" "drivers/$name"/{dkms.conf,Makefile,powerchord_acer_wmi.c}
+install -Dm644 -t "$source_dir" "drivers/$name"/{LICENSE,dkms.conf,Makefile,powerchord_acer_wmi.c}
 dkms add -m "$name" -v "$version"
 dkms build -m "$name" -v "$version"
 dkms install -m "$name" -v "$version"
