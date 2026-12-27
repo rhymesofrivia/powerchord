@@ -98,7 +98,11 @@ jobs:
         run: |
           ./scripts/install.sh --prebuilt --no-init
           for binary in powerchordd powerchord; do "/usr/bin/$binary" --help >/dev/null; done
-          if ldd /usr/bin/powerchord-gui | grep 'not found'; then exit 1; fi
+          for binary in powerchord-gui powerchord-gui-window; do
+            [[ -x /usr/bin/$binary ]] || { echo "Missing executable: /usr/bin/$binary" >&2; exit 1; }
+            libraries=$(ldd "/usr/bin/$binary") || exit 1
+            if grep 'not found' <<<"$libraries"; then exit 1; fi
+          done
           ./scripts/uninstall.sh --no-init
           left=$(find /etc /usr -name '*powerchord*')
           [[ -z $left ]] || { echo "Left behind: $left"; exit 1; }

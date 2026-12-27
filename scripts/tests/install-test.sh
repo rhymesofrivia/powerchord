@@ -124,7 +124,7 @@ fail() {
 }
 version() {
   local binary
-  for binary in powerchordd powerchord powerchord-gui; do
+  for binary in powerchordd powerchord powerchord-gui powerchord-gui-window; do
     echo "$1" >"$tmp/bin/$binary"
   done
 }
@@ -396,7 +396,7 @@ expect "$PPD" "installed enabled masked"
 begin staging
 stage="$tmp/staging/pkg"
 run_install --destdir "$stage" || fail "stage"
-[[ -x $stage/usr/bin/powerchordd ]] || fail "binary missing"
+[[ -x $stage/usr/bin/powerchordd && -x $stage/usr/bin/powerchord-gui-window ]] || fail "binary missing"
 [[ -f $stage/usr/lib/systemd/system/powerchordd.service ]] || fail "unit missing"
 run_install --destdir "$stage-openrc" --no-init || fail "stage without init"
 [[ ! -e $stage-openrc/usr/lib/systemd ]] || fail "unit staged without systemd"
@@ -432,7 +432,7 @@ run_install --no-init || fail "install"
 version 2
 for signal in "" TERM INT HUP; do
   INSTALL_SIGNAL=$signal FAIL_FILE=$new_file run_install --no-init && fail "ignored: ${signal:-failure}"
-  [[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'1\n1\n1' ]] || fail "mixed versions after ${signal:-failure}"
+  [[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'1\n1\n1\n1' ]] || fail "mixed versions after ${signal:-failure}"
   [[ ! -e $POWERCHORD_TEST_ROOT/var/lib/powerchord ]] || fail "state is left behind"
   [[ -z $(find "$POWERCHORD_TEST_ROOT" -name "*.powerchord-new") ]] || fail "temporary file left"
 done
@@ -443,10 +443,10 @@ power_loss() {
 }
 power_loss
 FAIL_FILE=$new_file run_install --no-init && fail "ignored a copy that failed"
-[[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'1\n1\n1' ]] || fail "original files lost"
+[[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'1\n1\n1\n1' ]] || fail "original files lost"
 power_loss
 run_install --no-init || fail "retry"
-[[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'2\n2\n2' ]] || fail "retry did not complete"
+[[ $(cat "$POWERCHORD_TEST_ROOT/usr/bin/"*) == $'2\n2\n2\n2' ]] || fail "retry did not complete"
 [[ ! -e $POWERCHORD_TEST_ROOT/var/lib/powerchord ]] || fail "state is left behind"
 version 1
 run_install --no-init || fail "downgrade"
@@ -468,7 +468,8 @@ for option in --no-init ""; do
     fail "relative link changed"
   [[ $(readlink "$POWERCHORD_TEST_ROOT/usr/bin/powerchord") == /missing/powerchord ]] ||
     fail "dangling link lost"
-  [[ ! -e $POWERCHORD_TEST_ROOT/usr/bin/powerchord-gui ]] || fail "new file left behind"
+  [[ ! -e $POWERCHORD_TEST_ROOT/usr/bin/powerchord-gui &&
+    ! -e $POWERCHORD_TEST_ROOT/usr/bin/powerchord-gui-window ]] || fail "new file left behind"
 done
 
 begin no-init-and-systemd-transactions-do-not-mix

@@ -6,6 +6,7 @@ Comment[tr]=Dizüstü güç profilleri, fan ve hibrit GPU yönetimi
 Keywords=power;fan;gpu;battery;thermal;profile;nitro;
 Exec=/usr/bin/powerchord-gui
 Icon=powerchord
+StartupNotify=true
 StartupWMClass=powerchord-gui
 Terminal=false
 Categories=Settings;HardwareSettings;

@@ -9,8 +9,8 @@
   } from "./lib/appearance";
   import { onMount, tick } from "svelte";
   import { api } from "./lib/api";
-  import type { GuiStateResponse, SystemSnapshot, ChordId } from "./lib/types";
-  import { batteryInfo, profileWatts, temperature } from "./lib/hardware";
+  import type { GuiStateResponse, SystemSnapshot, ChordId, TemperatureSample } from "./lib/types";
+  import { batteryInfo, profileWatts, temperature, TEMPERATURE_HISTORY_MS } from "./lib/hardware";
   import { gpuName, power } from "./lib/display";
   import Icon from "./lib/components/Icon.svelte";
   import OverviewTab from "./lib/components/OverviewTab.svelte";
@@ -31,7 +31,7 @@
   let busy = $state(false),
     offline = $state(false);
   let error = $state<{ kind: "unconfirmed" | "keyboard" | "other"; reason?: string }>();
-  let history = $state.raw<{ cpu: number | null; gpu: number | null }[]>([]);
+  let history = $state.raw<TemperatureSample[]>([]);
   let revision = 0,
     reading = false;
   let finish = $state(readFinish());
@@ -82,17 +82,19 @@
     offline = false;
   }
   async function poll() {
-    if (reading) return;
+    if (document.hidden || reading) return;
     reading = true;
     const before = revision;
     try {
       const response = await api.getState();
-      if (before !== revision || busy) return;
+      if (document.hidden || before !== revision || busy) return;
       apply(response);
       const sample = response.snapshot.telemetry;
+      const at = Math.floor(performance.now() / 1000) * 1000;
       history = [
-        ...history.slice(-59),
+        ...history.filter((point) => point.at < at && at - point.at < TEMPERATURE_HISTORY_MS),
         {
+          at,
           cpu: temperature(sample, "cpu"),
           gpu: temperature(sample, "gpu"),
         },
@@ -136,9 +138,26 @@
     }
   }
   onMount(() => {
-    void poll();
-    const timer = setInterval(poll, 1000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    function syncPolling() {
+      clearInterval(timer);
+      if (!document.hidden) {
+        void poll();
+        // GTK Wayland can leave a minimized WebView marked visible. Keep unfocused
+        // windows up to date at a lower rate, including when they are still on screen.
+        timer = setInterval(poll, document.hasFocus() ? 1000 : 5000);
+      }
+    }
+    syncPolling();
+    document.addEventListener("visibilitychange", syncPolling);
+    window.addEventListener("focus", syncPolling);
+    window.addEventListener("blur", syncPolling);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncPolling);
+      window.removeEventListener("focus", syncPolling);
+      window.removeEventListener("blur", syncPolling);
+    };
   });
   function navigate(e: KeyboardEvent, i: number) {
     const next: Record<string, number> = {

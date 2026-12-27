@@ -22,8 +22,10 @@ for package in dkms powerchord-acer-wmi-dkms; do
   if pacman -Qq "$package" 2>/dev/null; then fail "$package was pulled in"; fi
 done
 if pacman -Qlq powerchord | grep -E 'modprobe\.d|/usr/src/'; then fail "driver files in main package"; fi
-for binary in powerchordd powerchord powerchord-gui; do
-  if ldd "/usr/bin/$binary" | grep 'not found'; then fail "$binary misses libraries"; fi
+for binary in powerchordd powerchord powerchord-gui powerchord-gui-window; do
+  [[ -x /usr/bin/$binary ]] || fail "missing executable: /usr/bin/$binary"
+  libraries=$(ldd "/usr/bin/$binary") || fail "ldd failed for $binary"
+  if grep 'not found' <<<"$libraries"; then fail "$binary misses libraries"; fi
 done
 powerchord --help >/dev/null
 powerchordd --help >/dev/null
