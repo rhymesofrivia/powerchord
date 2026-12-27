@@ -166,6 +166,35 @@ snapshot confirmed it. Furkan then said he had already adjusted the lighting
 himself. No further write was made. Physical restoration and persistence
 across GUI/daemon restart, reboot, suspend and AC changes remain unverified.
 
+### Signed driver update and supervised fan checks
+
+On 2026-12-27 at 17:36–17:40 TRT, the AN16-41 ran `a8ffdec` userspace on
+CachyOS `7.4.0-6-cachyos` with Secure Boot enabled. Before replacing the
+installed `powerchord-acer-wmi/0.1.0`, the supervised preflight verified a
+root-only backup outside the installer transaction. It held the old module,
+source, installer state, blacklist and configuration. The old signed module
+(`DDCBE7861DD452E217DFD44`) had SHA-256
+`78ef055c3c2d7dfb4ae05861da2866e31fba7ac11635e0726cb42888bb0c2db0`.
+
+The daemon was stopped and `fan_speed=0,0` confirmed firmware control before
+the switch. The installer trial build and DKMS rebuild, signing, install and
+load succeeded. The installed C source matched the RC, and loaded and
+on-disk srcversion matched at `5CAEB9E2EB03CBFCC552FFC`, signed by `DKMS module
+signing key`. Firmware control was confirmed again before starting the
+daemon. The installed CLI then reported a real writable backend (PID `363827`).
+
+| TRT | Physical check | Readback and restoration |
+| --- | --- | --- |
+| 17:39:02–17:39:15 | Auto → Max for about 10 s → Auto | Started at 1491/1439 RPM and 46.8/47 °C. Max read `100,100`, at 7023/6933 then 6933/6867 RPM. Auto returned to `0,0`. |
+| 17:39:40–17:39:52 | Existing Medium custom curve → Auto | Started at 1486/1437 RPM and 44.3/43 °C. Custom read `29,24`, at 2607/2356 then 2619/2361 RPM. Firmware `0,0` returned at 1801/1553 RPM. |
+| 17:40 | Clean stop and restart after custom `31,25` | Stop restored firmware `0,0`, which held at the three-second check. Restart showed Auto. |
+| 17:40 | `SIGKILL` while custom `30,26` | PID `365905` exited. Readback was already `0,0` with `ActiveState=activating` and `MainPID=0`. PID `366035` came up in Auto at `0,0`, 44.3/44 °C and 1908/1648 RPM. |
+
+These checks cover the signed current-kernel upgrade and the specific fan
+transitions above. Manual minimum, changing-load curves, CPU-only cooling
+while the dGPU sleeps, watchdog stall, driver unload with a curve active,
+suspend/resume, AC transitions and rollback remain unverified on this setup.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).

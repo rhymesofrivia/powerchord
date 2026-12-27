@@ -97,6 +97,10 @@ stop at the first unexpected result. Keep a second terminal available for
   and AC plug/unplug with the daemon running and stopped. Verify readback
   and RPM through each transition. The stopped system must stay in
   firmware control. Confirm safe resumption of policy when readings return.
+  The [supervised AN16-41 checks](COMPATIBILITY.md#signed-driver-update-and-supervised-fan-checks)
+  verified Max and the existing Medium curve, both returning to Auto. A
+  clean stop and `SIGKILL` restored firmware control before restart. The
+  remaining fan modes, changing load and recovery transitions stay open.
 - [ ] **Physical keys.** Validate the advertised turbo/full-speed behavior
   and readback, including retention across AC changes and clearing via the
   key or explicit mode/curve selection. Verify the supported Acer mode key
@@ -179,7 +183,7 @@ stop at the first unexpected result. Keep a second terminal available for
 
 | Scope | Evidence available | Release gate still open |
 | --- | --- | --- |
-| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat snapshot and both D-Bus properties observed, 45-minute daemon soak with the dGPU driving an external display, language and Tab spot checks | Updated-driver fan recovery, RGB and power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
+| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat and D-Bus reads, 45-minute daemon soak with external display, language and Tab spot checks, signed driver upgrade, Max/custom/Auto and clean-stop/`SIGKILL` fan recovery | Remaining fan and recovery transitions, full RGB acceptance on the updated driver, power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
 | Arch x86_64 packages | CI split packages, main-package lifecycle, license texts, unsigned DKMS build | Booted systemd lifecycle and rollback with optional DKMS, module load/unload, Secure Boot and recovery |
 | Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed x86_64 | CI build/tests and no-init file install/remove | Booted systemd VM lifecycle and rollback on each advertised distro. No disposable VM or container runner was available for this pass. |
 | Other models, desktops and architectures | Only the desktop, vendor or sensor fixtures listed in the evidence record apply | Establish support per feature before advertising it. Writable GPU watts require a separate supported device. |
@@ -241,9 +245,10 @@ Secure Boot was enabled. The old module reported signer `DKMS module signing
 key` and matching loaded/on-disk srcversion `DDCBE7861DD452E217DFD44`.
 The installer state listed `acer_wmi` as the stock fallback and had no
 `acer-previous` or `acer-previous.tmp` transaction. Installed DKMS sources
-were unmanaged by pacman. Recheck headers for every registered kernel and
-the signing certificate's trust before the change. The candidate has not
-been signed or loaded on this host in this session.
+were unmanaged by pacman. The supervised upgrade then loaded the signed
+candidate on `7.4.0-6-cachyos` with Secure Boot enabled. See the [maintenance
+and fan evidence](COMPATIBILITY.md#signed-driver-update-and-supervised-fan-checks).
+Recheck headers and signing trust before a later change.
 
 1. **Preserve a return path.** While supervised, save the exact signed module
    image from `modinfo`, its checksum and metadata, the current DKMS source
