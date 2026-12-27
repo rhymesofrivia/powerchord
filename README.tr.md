@@ -53,7 +53,7 @@ Ayarları değiştirmek için etkin bir yerel oturum gerekir. SSH üzerinden `su
 
 ## Teknik belgeler
 
-- [Sürüm notları ve eski sürüme dönüş](docs/RELEASE_NOTES.md) · [Acer’da yapılması gereken kontroller](docs/ACER_CHECKLIST.md)
+- [Sürüm notları ve eski sürüme dönüş](docs/RELEASE_NOTES.md) · [Sürüm kabul kontrol listesi](docs/RELEASE_CHECKLIST.md)
 - [Simülasyon, salt okunur donanım kontrolü ve sorun giderme](docs/GUIDE.md)
 - [Mimari](docs/ARCHITECTURE.md) · [Katkı rehberi](CONTRIBUTING.md) · [Güvenlik bildirimi](SECURITY.md)
 

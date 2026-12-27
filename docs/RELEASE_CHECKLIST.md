@@ -1,0 +1,176 @@
+# Release acceptance checklist
+
+Use this checklist for the exact release candidate. Keep dated results in the
+[compatibility evidence record](COMPATIBILITY.md#evidence-record), with the commit,
+artifact, environment and outcome. For hardware, include the model, kernel,
+firmware/driver, desktop, before/after readings and restoration. Check a box
+only when the named acceptance is evidenced at the required level. Source
+inspection and green CI alone leave acceptance boxes open. Older results
+guide retesting and retain their original attribution.
+
+## Evidence categories
+
+| Evidence | What it establishes |
+| --- | --- |
+| Fixture | A reproducible test with recorded input, synthetic sysfs, or other fixed test data |
+| Simulated | Behavior against a mock daemon, device, service manager or similar stand-in |
+| Observed | Direct observation on the stated build and environment, such as read-only telemetry or a live desktop/VM check |
+| Physical write verified | A real setting changed and was confirmed by readback, measurement or direct observation. Record restoration separately |
+| Unsupported | Evidence identifies an unavailable capability on the stated platform. Verify safe refusal or gating before advertising that platform |
+| Untested | No qualifying result for this candidate and environment |
+
+Record failures with the applicable evidence type and outcome. For a supported
+write, compare the requested and applied state. Where readback is unavailable,
+record the physical result separately from the saved preference or preview.
+
+## P0 — Release blockers
+
+Clear these gates for the advertised features and platforms. If a platform
+or optional capability is still unverified, narrow the published support
+claim and document the gap. For physical tests, start with the
+[read-only guide](GUIDE.md#read-linux-telemetry), record original values, and
+stop at the first unexpected result. Keep a second terminal available for
+`sudo powerchordd --restore-firmware-fans`.
+
+### Turkish and English GUI
+
+The base GUI is Turkish. The locale work and its acceptance are open.
+
+- [ ] **Implementation.** Add a Turkish/English selector that updates the
+  current GUI, tray and document language. Localize labels, units and number
+  formatting, actions, tooltips, accessible names and dynamic status/errors,
+  including daemon disconnect, read-only, denied and unsupported states.
+- [ ] **Tests.** Cover the first-run default, both switch directions,
+  persistence and fallback for missing or invalid preferences. Check
+  translations and accessibility for dynamic states as well as static copy.
+- [ ] **Desktop acceptance.** Switch TR → EN → TR in the packaged GUI, fully
+  quit from the tray and reopen in each selected locale, and check that the
+  locale persists through upgrade. Exercise all tabs, dialogs and tray
+  actions in both languages with keyboard-only navigation, visible focus
+  and screen-reader names and announcements. Check for clipping and readable
+  disabled/error states. Repeat connection and capability states with a
+  real daemon. This check requires no device writes.
+
+### Four-zone keyboard lighting
+
+The base has lighting UI and driver protocol fixtures. The RGB changes,
+candidate tests and physical acceptance are open.
+
+- [ ] **Implementation.** Confirm the controls match exposed capabilities
+  for per-zone color, effects and timeout. Unsupported controls are hidden
+  or disabled with a reason. Read-only and offline sessions cannot send
+  writes. Surface rejected or partial changes and identify saved colors
+  when the driver offers no color readback.
+- [ ] **Tests.** Cover each zone index and protocol payload for Static,
+  Breathing, Wave and Off, brightness bounds, the 30-second timeout, and
+  persistence. Exercise missing per-zone, global effect and timeout nodes
+  separately, read-only behavior, invalid colors and failed writes.
+- [ ] **Physical acceptance.** On supported four-zone hardware, set four
+  distinct colors, change one zone at a time and confirm physical zone
+  order, channel accuracy (red, green, blue and white) and that other
+  zones stay unchanged. Verify Static, Breathing, Wave, Off, minimum and
+  maximum brightness, and timeout on/off including wake on input. Test
+  persistence after GUI relaunch, daemon restart and reboot, plus behavior
+  after suspend and AC changes. Restore original settings. Check gating
+  on physical read-only and unsupported setups. Acer mode-key LEDs have
+  their own evidence and do not establish keyboard backlight behavior.
+
+### Fan control, driver and telemetry
+
+- [ ] **Fan writes and restore.** On the updated driver, exercise Auto,
+  Full, manual minimum and separate CPU/GPU curves under changing load.
+  Verify the applied setting, RPM and status, including CPU-only curve
+  control while the dGPU sleeps and its fan remains firmware-managed.
+  Confirm both fans return to firmware control when requested.
+- [ ] **Recovery.** With a custom curve active, verify firmware takeover on
+  daemon stop, `SIGKILL` before restart, stalled control loop and driver
+  unload. Exercise bad/missing telemetry and rejected writes, suspend/resume
+  and AC plug/unplug with the daemon running and stopped. Verify readback
+  and RPM through each transition. The stopped system must stay in
+  firmware control. Confirm safe resumption of policy when readings return.
+- [ ] **Physical keys.** Validate the advertised turbo/full-speed behavior
+  and readback, including retention across AC changes and clearing via the
+  key or explicit mode/curve selection. Verify the supported Acer mode key
+  cycles profiles and keeps its EC LEDs in sync. Record unsupported keys
+  or models separately.
+- [ ] **Sensors and GPU sleep.** Compare diagnostics, GUI and CLI telemetry
+  with kernel readings and units at idle, under load and after resume.
+  Check missing/stale sensors, unknown values and source attribution.
+  Verify read-only and live daemon polling keep a sleeping GPU asleep and
+  let an idle GPU reach D3cold when blockers are removed. Record polling
+  latency and external-display/process blockers.
+
+### Power, displays and battery
+
+- [ ] **GPU watts.** On advertised writable hardware, apply an in-range
+  limit, confirm live watts and limit readback, and restore with
+  `powerchord tgp default`. Check denial/out-of-range reporting and
+  restoration after restart with a sleeping GPU when it wakes. On a locked
+  VBIOS or unsupported backend, verify controls are gated, the reason is
+  visible and an explicit watts request is refused.
+- [ ] **GPU clocks.** Separately verify profile clock/thermal pacing and
+  its reset on supported NVIDIA hardware. Check profile transitions,
+  uncapped mode, shutdown and the legacy `gpu-reset-clocks` path. Confirm
+  pacing leaves D3cold alone, unsupported operations are reported, and
+  MHz caps, live watts, and the firmware watt ceiling have distinct labels.
+- [ ] **Display.** Verify actual internal-panel refresh and optional
+  brightness apply/readback and undo on each advertised desktop. Exercise
+  unavailable rates, fractional rates, docking/hotplug, lid and resume.
+  Preserve external monitor modes, resolution and scale and leave an
+  external-only session alone.
+- [ ] **Battery and profiles.** Check system-battery selection, Wh,
+  charge rate, AC state and health against kernel telemetry. On each
+  advertised backend, verify charge enable/disable, actual ceiling and
+  restore, distinguishing 80/100 thresholds from firmware-defined
+  conservation. Verify AC/battery profile memory, advertised gaming/LLM
+  transitions and manual overrides, CPU EPP/boost/platform profile and
+  exposed power-saving settings. Check capability gating, readback and
+  restoration for advertised USB charging, LCD overdrive and boot sound.
+
+### Desktop, installation and release
+
+- [ ] **Desktop and permissions.** Verify the launcher, tray/autostart and
+  session agent with no duplicate processes. Check KDE/GNOME power-menu
+  actions, both PowerProfiles D-Bus names and holds, and Unix-socket
+  authorization against the [access policy](../SECURITY.md). Exercise
+  active local, switched-away, remote-only and privileged users, the
+  same-UID SSH case, and fail-closed logind/elogind behavior. Verify
+  process ownership, read-only snapshot redaction, configuration and
+  runtime directory ownership/modes, and service startup under the
+  installed sandbox.
+- [ ] **Installer lifecycle.** In disposable systemd VMs, test fresh
+  install, upgrade from the prior release, uninstall with retain/purge,
+  and rollback after a failed or interrupted install. Verify binaries,
+  config migration, desktop/service files, permissions and restoration
+  of pre-existing power-manager state. Validate documented no-init
+  staging and manual service recovery within their advertised scope.
+- [ ] **Distribution coverage.** Verify real install/upgrade/remove/rollback
+  on Arch and CachyOS for the main package with and without optional Acer
+  DKMS. Verify the script path on advertised Debian, Ubuntu, Fedora and
+  openSUSE versions. Record distro, architecture, init system and package
+  source. For the DKMS claim, verify supported kernels, Secure Boot as
+  advertised, load/unload, rollback and recovery from a failed kernel
+  rebuild, including boot with the stock module blacklisted. Confirm an Acer
+  module cannot be installed on unrelated hardware.
+- [ ] **Release provenance and licenses.** Rebuild from the proposed tag's
+  exact source in a clean environment using documented prerequisites and
+  committed lockfiles. Run the [local checks](../CONTRIBUTING.md#local-checks)
+  on that revision. Have a second tester reproduce and compare the
+  artifacts and checksums, accounting for any build differences. Record tag,
+  commit, toolchain, CI run and artifact checksums. Check packaged license
+  texts and attribution for MIT/Apache-2.0 userspace and the separate
+  GPL-2.0-or-later Acer driver.
+- [ ] **Published support and known limits.** Match both READMEs and
+  [release notes](RELEASE_NOTES.md) to the accepted candidate. State tested
+  models/distros/desktops, untested paths, unsupported controls, GPU sleep
+  blockers, missing readback, upgrade/rollback steps and any narrowed
+  claims. Update screenshots and locale instructions where needed.
+
+## P1 — Deferred, non-release-blocking
+
+- GNOME display-mode switching, native Debian/Ubuntu/Fedora/openSUSE packages,
+  ARM and other unclaimed distribution/architecture support.
+- Additional vendor fan providers, broader model/firmware qualification and
+  validation of optional features outside the published support scope.
+- Locales beyond Turkish and English; RGB effects or lighting hardware
+  beyond the advertised four-zone interface.

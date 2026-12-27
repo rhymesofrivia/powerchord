@@ -4,7 +4,7 @@
 
 > Phases 6 to 9 are implemented and Phase 10 is prepared. This document is kept as the
 > requirements. For the current state see the [architecture](ARCHITECTURE.md), the
-> [evidence](COMPATIBILITY.md) and the [checks that need the Acer](ACER_CHECKLIST.md).
+> [evidence](COMPATIBILITY.md) and the [release acceptance checklist](RELEASE_CHECKLIST.md).
 
 Extend PowerChord across Linux devices while preserving the existing desktop
 design. Start with a failing regression test for sensor loss in Phase 6.
