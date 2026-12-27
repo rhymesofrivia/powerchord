@@ -82,8 +82,9 @@ stop at the first unexpected result. Keep a second terminal available for
   their own evidence and do not establish keyboard backlight behavior.
   The [AN16-41 spot check](COMPATIBILITY.md#four-zone-rgb-spot-check)
   covered independent zone changes, four effects, brightness endpoints,
-  timeout and wake on the previous signed module. Physical RGB acceptance
-  on the updated module remains open.
+  timeout and wake on the previous signed module. Furkan later confirmed the
+  simultaneous four-color order when asked about the updated module. The
+  remaining updated-driver checks, physical restoration and persistence stay open.
 
 ### Fan control, driver and telemetry
 

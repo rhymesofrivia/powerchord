@@ -168,9 +168,12 @@ across GUI/daemon restart, reboot, suspend and AC changes remain unverified.
 
 The test transcript places the RGB checks before the signed driver upgrade.
 It confirms that the zones could be adjusted individually. When checking four
-different colors at once, the daemon reported four identical saved colors,
-so the exact simultaneous physical order and color mapping remain open.
-The transcript contains no RGB test after `5CAEB9E2EB03CBFCC552FFC` loaded.
+different colors at once, the daemon reported four identical saved colors.
+In a later follow-up about the updated module (`5CAEB9E2EB03CBFCC552FFC`),
+Furkan confirmed he had already seen red, green, blue and white simultaneously
+in that order. This is a user-observed result. There is no matching daemon
+snapshot for that later check, and physical restoration and power-transition
+persistence remain open.
 
 ### Signed driver update and supervised fan checks
 
