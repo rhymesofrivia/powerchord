@@ -106,7 +106,7 @@ On GPUs that support writable power limits, you can set an explicit wattage with
 ## Going further
 
 - [Release notes, changed behavior and how to go back](docs/RELEASE_NOTES.md)
-- [Hardware compatibility and release evidence](docs/COMPATIBILITY.md) · [Checks that need the Acer](docs/ACER_CHECKLIST.md)
+- [Hardware compatibility and release evidence](docs/COMPATIBILITY.md) · [Release acceptance checklist](docs/RELEASE_CHECKLIST.md)
 - [Engineering handoff and device-specific power and display requirements](docs/HANDOFF.md)
 - [Run a simulated workload, inspect real telemetry or troubleshoot the connection](docs/GUIDE.md)
 - [Explore the Rust daemon, Unix socket and Tauri/Svelte frontend](docs/ARCHITECTURE.md)

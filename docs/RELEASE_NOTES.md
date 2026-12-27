@@ -1,6 +1,8 @@
 # Release notes (draft for the next release)
 
-Phases 6 to 9 of the [handoff](HANDOFF.md). See [what has been tested on hardware](COMPATIBILITY.md) before you rely on any control.
+These notes cover changes since the earlier [handoff](HANDOFF.md). See the
+[hardware evidence](COMPATIBILITY.md) and
+[release acceptance checklist](RELEASE_CHECKLIST.md) for candidate status.
 
 ## Fixed
 
@@ -24,7 +26,10 @@ Phases 6 to 9 of the [handoff](HANDOFF.md). See [what has been tested on hardwar
 
 **Power**
 - The built-in 45, 70, 90 and 140 W are not applied any more. Set a value yourself with `powerchord tgp`. In an existing configuration, any other value counts as your choice.
-- PowerChord sets no GPU clocks. Run `powerchord gpu-reset-clocks` once if an older version capped them.
+- On supported NVIDIA GPUs with locked watt controls, profiles can apply
+  clock and thermal pacing while the GPU is awake. The watt ceiling and
+  clock cap are separate. Use `powerchord gpu-reset-clocks` to clear a
+  legacy clock lock.
 - Controls the laptop does not have are refused, not stored.
 - Idle GPUs are read every 15 to 60 s, so their values can lag.
 - With `auto_low_on_battery`, starting on battery activates the low profile.
@@ -45,7 +50,14 @@ Phases 6 to 9 of the [handoff](HANDOFF.md). See [what has been tested on hardwar
 
 ## Known limits
 
-- No control has been verified on physical hardware in this release.
+- Earlier physical results are scoped to the model, driver and commit in the
+  [evidence record](COMPATIBILITY.md#evidence-record). Candidate fan recovery
+  and four-zone lighting writes still need physical acceptance. TR/EN GUI
+  implementation and acceptance are open.
+- The AN16-41 RTX 4060 mobile VBIOS has refused explicit watt-limit writes. An
+  external monitor or active client can keep the discrete GPU awake. The Acer
+  keyboard color preview shows settings because the driver exposes no
+  color readback.
 - GNOME has no display adapter. Refresh rates stay as they are.
 - A GPU limit left by a killed daemon, or while the GPU sleeps at shutdown, stays until the daemon runs again and the GPU wakes. Without systemd there is no record of the original.
 - The original GPU limit is restored only on the board it was read from and only if nothing else changed the limit since. Otherwise the limit stays as found.
