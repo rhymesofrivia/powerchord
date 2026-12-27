@@ -295,6 +295,10 @@ fn charge_limit_label(snap: &SystemSnapshot) -> Option<String> {
     Some(format!("{state} · {kind}"))
 }
 
+fn is_english_locale(raw: &str) -> bool {
+    raw.trim() == "en"
+}
+
 fn use_english_profile_names() -> bool {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|path| !path.is_empty())
@@ -303,8 +307,7 @@ fn use_english_profile_names() -> bool {
     // The native GUI mirrors its selected language here for tray-only launches.
     config_dir
         .and_then(|dir| std::fs::read_to_string(dir.join("co.syndice.powerchord/tray-locale")).ok())
-        .as_deref()
-        == Some("en")
+        .is_some_and(|raw| is_english_locale(&raw))
 }
 
 fn print_snapshot(snap: &SystemSnapshot) {
@@ -580,6 +583,14 @@ mod tests {
             snap.controls.controls = vec![epp.clone()];
             assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), expected);
         }
+    }
+
+    #[test]
+    fn locale_preference_trims_trailing_whitespace() {
+        assert!(is_english_locale("en"));
+        assert!(is_english_locale("en\n"));
+        assert!(!is_english_locale("tr"));
+        assert!(!is_english_locale(""));
     }
 
     #[test]

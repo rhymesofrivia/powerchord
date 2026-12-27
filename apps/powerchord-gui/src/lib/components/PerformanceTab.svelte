@@ -192,6 +192,8 @@
     border: 1px solid var(--line);
     border-radius: 4px;
     padding: 7px 30px 7px 10px;
+  }
+  select:enabled {
     cursor: pointer;
   }
   h2 {

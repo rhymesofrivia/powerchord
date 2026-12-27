@@ -191,6 +191,13 @@ test("profile keys, fan accessibility values and known process descriptions", ()
   assert.equal(en.pointValue(60, 45), "45% at 60°C");
   assert.equal(tr.pointValue(60, 45), "60°C için %45");
   assert.equal(en.description("NVML GPU süreci"), "NVML GPU process");
+  const limited =
+    "Sınırlı görünüm: etkin yerel oturumunuz olmadığı için süreç bilgileri gizlendi, ayarlar değiştirilemez.";
+  assert.equal(tr.description(limited), limited);
+  assert.equal(
+    en.description(limited),
+    "Limited view: process details are hidden and settings are read-only because you do not have an active local session.",
+  );
   assert.equal(en.appCount(1), "1 app");
   assert.equal(en.appCount(2), "2 apps");
 });

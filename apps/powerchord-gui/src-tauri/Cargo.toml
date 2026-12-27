@@ -22,3 +22,4 @@ powerchord-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+zbus.workspace = true

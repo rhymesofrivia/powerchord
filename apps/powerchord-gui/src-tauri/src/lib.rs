@@ -1,6 +1,8 @@
+mod instance;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 
 use powerchord_core::{
@@ -12,9 +14,9 @@ use powerchord_ipc::{
     resolve_client_socket_path, send_request_checked, IpcError, IpcRequest, IpcResponse,
 };
 use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 #[derive(Debug, Serialize)]
 pub struct GuiStateResponse {
@@ -119,18 +121,10 @@ impl AppState {
 /// Polls even with the window closed so the tray follows daemon availability.
 fn spawn_display_session(app: AppHandle, wake: mpsc::Receiver<()>) {
     thread::spawn(move || {
-        let mut enabled = false;
         let mut client = DisplaySessionClient::for_desktop(move |request| {
             let reply = app.state::<AppState>().exchange(request);
             if matches!(request, IpcRequest::GetSnapshot) {
-                let writable =
-                    matches!(&reply, Ok(IpcResponse::Ok { snapshot }) if !snapshot.read_only);
-                if enabled != writable {
-                    enabled = writable;
-                    let handle = app.clone();
-                    let _ = app
-                        .run_on_main_thread(move || set_tray_profiles_enabled(&handle, writable));
-                }
+                sync_tray_status(&app, TrayProfileStatus::from_reply(&reply));
             }
             reply
         });
@@ -145,138 +139,142 @@ fn spawn_display_session(app: AppHandle, wake: mpsc::Receiver<()>) {
     });
 }
 
-#[tauri::command]
-async fn get_state(app: AppHandle) -> Result<GuiStateResponse, GuiError> {
+async fn dispatch_async(
+    app: AppHandle,
+    request: IpcRequest,
+) -> Result<GuiStateResponse, GuiError> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppState>().dispatch(IpcRequest::GetSnapshot)
+        let result = app.state::<AppState>().dispatch(request);
+        sync_tray_from_dispatch(&app, &result);
+        result
     })
     .await
     .map_err(|error| GuiError::Connection(error.to_string()))?
 }
 
 #[tauri::command]
-fn set_chord(state: State<'_, AppState>, chord: ChordId) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetChord { chord })
+async fn get_state(app: AppHandle) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::GetSnapshot).await
 }
 
 #[tauri::command]
-fn set_fan_mode(state: State<'_, AppState>, mode: FanMode) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetFanMode { mode })
+async fn set_chord(app: AppHandle, chord: ChordId) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetChord { chord }).await
 }
 
 #[tauri::command]
-fn set_dgpu_tgp_limit(
-    state: State<'_, AppState>,
-    watts: u16,
-) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetDgpuTgpLimit { watts })
+async fn set_fan_mode(app: AppHandle, mode: FanMode) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetFanMode { mode }).await
 }
 
 #[tauri::command]
-fn update_chord_profile(
-    state: State<'_, AppState>,
+async fn set_dgpu_tgp_limit(app: AppHandle, watts: u16) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetDgpuTgpLimit { watts }).await
+}
+
+#[tauri::command]
+async fn update_chord_profile(
+    app: AppHandle,
     profile: ChordProfile,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::UpdateChordProfile { profile })
+    dispatch_async(app, IpcRequest::UpdateChordProfile { profile }).await
 }
 
 #[tauri::command]
-fn set_fan_curves(
-    state: State<'_, AppState>,
+async fn set_fan_curves(
+    app: AppHandle,
     chord: ChordId,
     cpu_curve: FanCurve,
     gpu_curve: FanCurve,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetFanCurves {
-        chord,
-        cpu_curve,
-        gpu_curve,
-    })
+    dispatch_async(
+        app,
+        IpcRequest::SetFanCurves {
+            chord,
+            cpu_curve,
+            gpu_curve,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
-fn set_battery_charge_limit_80(
-    state: State<'_, AppState>,
+async fn set_battery_charge_limit_80(
+    app: AppHandle,
     enabled: bool,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetBatteryChargeLimit80 { enabled })
+    dispatch_async(app, IpcRequest::SetBatteryChargeLimit80 { enabled }).await
 }
 
 #[tauri::command]
-fn set_automation(
-    state: State<'_, AppState>,
+async fn set_automation(
+    app: AppHandle,
     automation: AutomationConfig,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetAutomation { automation })
+    dispatch_async(app, IpcRequest::SetAutomation { automation }).await
 }
 
 #[tauri::command]
-fn set_keyboard(
-    state: State<'_, AppState>,
+async fn set_keyboard(
+    app: AppHandle,
     keyboard: KeyboardConfig,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetKeyboard { keyboard })
+    dispatch_async(app, IpcRequest::SetKeyboard { keyboard }).await
 }
 
 #[tauri::command]
-fn set_usb_off_charging(
-    state: State<'_, AppState>,
+async fn set_usb_off_charging(
+    app: AppHandle,
     mode: UsbOffCharging,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetUsbOffCharging { mode })
+    dispatch_async(app, IpcRequest::SetUsbOffCharging { mode }).await
 }
 
 #[tauri::command]
-fn set_lcd_overdrive(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetLcdOverdrive { enabled })
+async fn set_lcd_overdrive(app: AppHandle, enabled: bool) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetLcdOverdrive { enabled }).await
 }
 
 #[tauri::command]
-fn set_boot_sound(state: State<'_, AppState>, enabled: bool) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetBootSound { enabled })
+async fn set_boot_sound(app: AppHandle, enabled: bool) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetBootSound { enabled }).await
 }
 
 #[tauri::command]
-fn set_theme(state: State<'_, AppState>, theme: ThemeId) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetTheme { theme })
+async fn set_theme(app: AppHandle, theme: ThemeId) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetTheme { theme }).await
 }
 
 #[tauri::command]
-fn release_dgpu_process(
-    state: State<'_, AppState>,
+async fn release_dgpu_process(
+    app: AppHandle,
     pid: u32,
     start_time: Option<u64>,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::ReleaseDgpuProcess { pid, start_time })
+    dispatch_async(app, IpcRequest::ReleaseDgpuProcess { pid, start_time }).await
 }
 
 #[tauri::command]
-fn set_sim_hdmi(state: State<'_, AppState>, connected: bool) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetSimHdmi { connected })
+async fn set_sim_hdmi(app: AppHandle, connected: bool) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetSimHdmi { connected }).await
 }
 
 #[tauri::command]
-fn set_sim_discord_hog(
-    state: State<'_, AppState>,
-    enabled: bool,
-) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetSimDiscordHog { enabled })
+async fn set_sim_discord_hog(app: AppHandle, enabled: bool) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetSimDiscordHog { enabled }).await
 }
 
 #[tauri::command]
-fn set_sim_ac_power(state: State<'_, AppState>, on_ac: bool) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetSimAcPower { on_ac })
+async fn set_sim_ac_power(app: AppHandle, on_ac: bool) -> Result<GuiStateResponse, GuiError> {
+    dispatch_async(app, IpcRequest::SetSimAcPower { on_ac }).await
 }
 
 #[tauri::command]
-fn set_sim_workload(
-    state: State<'_, AppState>,
+async fn set_sim_workload(
+    app: AppHandle,
     workload: MockWorkload,
 ) -> Result<GuiStateResponse, GuiError> {
-    state.dispatch(IpcRequest::SetSimWorkload { workload })
+    dispatch_async(app, IpcRequest::SetSimWorkload { workload }).await
 }
 
 fn attach_window_close_handler(window: &tauri::WebviewWindow) {
@@ -292,101 +290,175 @@ fn attach_window_close_handler(window: &tauri::WebviewWindow) {
 
 fn show_or_create_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
         let _ = window.unminimize();
+        let _ = window.show();
         let _ = window.set_focus();
         return;
     }
 
-    if let Ok(window) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("PowerChord")
         .inner_size(1160.0, 760.0)
         .min_inner_size(900.0, 620.0)
         .resizable(true)
         .build()
     {
-        attach_window_close_handler(&window);
-        let _ = window.set_focus();
+        Ok(window) => {
+            if app.try_state::<TrayItems>().is_some() {
+                attach_window_close_handler(&window);
+            }
+            let _ = window.set_focus();
+        }
+        Err(err) => eprintln!("PowerChord window could not be opened: {err}"),
     }
 }
 
-// Mirror the WebView preference for --tray launches that never start WebKit.
-const TRAY_LABELS: [(&str, &str, &str); 6] = [
-    ("mode_low", ChordId::Low.display_name_tr(), ChordId::Low.display_name_en()),
-    (
-        "mode_medium",
-        ChordId::Medium.display_name_tr(),
-        ChordId::Medium.display_name_en(),
-    ),
-    (
-        "mode_max_llm",
-        ChordId::MaxLlm.display_name_tr(),
-        ChordId::MaxLlm.display_name_en(),
-    ),
-    ("mode_max", ChordId::Max.display_name_tr(), ChordId::Max.display_name_en()),
+const TRAY_PROFILES: [(ChordId, &str); 4] = [
+    (ChordId::Low, "mode_low"),
+    (ChordId::Medium, "mode_medium"),
+    (ChordId::MaxLlm, "mode_max_llm"),
+    (ChordId::Max, "mode_max"),
+];
+
+const TRAY_ACTIONS: [(&str, &str, &str); 2] = [
     ("show", "PowerChord'u Göster", "Show PowerChord"),
     ("quit", "Çıkış", "Quit"),
 ];
 
-struct TrayItems(Vec<MenuItem<tauri::Wry>>);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TrayProfileStatus {
+    active: Option<ChordId>,
+    writable: bool,
+}
 
+impl TrayProfileStatus {
+    fn from_snapshot(snapshot: &SystemSnapshot) -> Self {
+        Self {
+            active: Some(snapshot.active_chord),
+            writable: !snapshot.read_only,
+        }
+    }
+
+    fn from_reply(reply: &Result<IpcResponse, IpcError>) -> Self {
+        match reply {
+            Ok(IpcResponse::Ok { snapshot }) => Self::from_snapshot(snapshot),
+            _ => Self::default(),
+        }
+    }
+}
+
+struct TrayItems {
+    profiles: Vec<CheckMenuItem<tauri::Wry>>,
+    actions: Vec<MenuItem<tauri::Wry>>,
+    status: Mutex<TrayProfileStatus>,
+}
+
+impl TrayItems {
+    fn apply_profiles(&self, status: TrayProfileStatus) {
+        for (item, (chord, _)) in self.profiles.iter().zip(TRAY_PROFILES) {
+            let _ = item.set_checked(status.active == Some(chord));
+            let _ = item.set_enabled(status.writable);
+        }
+    }
+}
+
+fn sync_tray_status(app: &AppHandle, status: TrayProfileStatus) {
+    let Some(items) = app.try_state::<TrayItems>() else {
+        return;
+    };
+    {
+        let mut current = items.status.lock().unwrap_or_else(|e| e.into_inner());
+        if *current == status {
+            return;
+        }
+        *current = status;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(items) = handle.try_state::<TrayItems>() {
+            let latest = *items.status.lock().unwrap_or_else(|e| e.into_inner());
+            items.apply_profiles(latest);
+        }
+    });
+}
+
+fn sync_tray_from_dispatch(app: &AppHandle, result: &Result<GuiStateResponse, GuiError>) {
+    match result {
+        Ok(res) => sync_tray_status(app, TrayProfileStatus::from_snapshot(&res.snapshot)),
+        Err(GuiError::Connection(_)) => sync_tray_status(app, TrayProfileStatus::default()),
+        Err(GuiError::Rejected(_)) => {}
+    }
+}
+
+fn profile_name(chord: ChordId, english: bool) -> &'static str {
+    if english {
+        chord.display_name_en()
+    } else {
+        chord.display_name_tr()
+    }
+}
+
+fn is_english_locale(raw: &str) -> bool {
+    raw.trim() == "en"
+}
+
+// Mirror the WebView preference for --tray launches that never start WebKit.
 fn tray_english(app: &AppHandle) -> bool {
     app.path()
         .app_config_dir()
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("tray-locale")).ok())
-        .as_deref()
-        == Some("en")
+        .is_some_and(|raw| is_english_locale(&raw))
 }
 
 #[tauri::command]
 fn set_tray_language(app: AppHandle, english: bool) -> Result<(), String> {
-    if let Some(items) = app.try_state::<TrayItems>() {
-        for (item, (_, tr, en)) in items.0.iter().zip(TRAY_LABELS) {
-            item.set_text(if english { en } else { tr })
-                .map_err(|e| e.to_string())?;
-        }
-    }
     if tray_english(&app) != english {
         let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("tray-locale"), if english { "en" } else { "tr" })
             .map_err(|e| e.to_string())?;
     }
-    Ok(())
-}
-
-fn set_tray_profiles_enabled(app: &AppHandle, enabled: bool) {
     if let Some(items) = app.try_state::<TrayItems>() {
-        for item in items
-            .0
-            .iter()
-            .filter(|item| item.id().as_ref().starts_with("mode_"))
-        {
-            let _ = item.set_enabled(enabled);
+        for (item, (chord, _)) in items.profiles.iter().zip(TRAY_PROFILES) {
+            item.set_text(profile_name(chord, english))
+                .map_err(|e| e.to_string())?;
+        }
+        for (item, (_, tr, en)) in items.actions.iter().zip(TRAY_ACTIONS) {
+            item.set_text(if english { en } else { tr })
+                .map_err(|e| e.to_string())?;
         }
     }
+    Ok(())
 }
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let english = tray_english(app);
-    let items = TRAY_LABELS
+    let profiles = TRAY_PROFILES
         .into_iter()
-        .map(|(id, tr, en)| {
-            MenuItem::with_id(
+        .map(|(chord, id)| {
+            CheckMenuItem::with_id(
                 app,
                 id,
-                if english { en } else { tr },
-                !id.starts_with("mode_"),
+                profile_name(chord, english),
+                false,
+                false,
                 None::<&str>,
             )
         })
         .collect::<tauri::Result<Vec<_>>>()?;
+    let actions = TRAY_ACTIONS
+        .into_iter()
+        .map(|(id, tr, en)| {
+            MenuItem::with_id(app, id, if english { en } else { tr }, true, None::<&str>)
+        })
+        .collect::<tauri::Result<Vec<_>>>()?;
     let menu = Menu::new(app)?;
-    for item in &items {
-        if item.id().as_ref() == "show" {
-            menu.append(&PredefinedMenuItem::separator(app)?)?;
-        }
+    for item in &profiles {
+        menu.append(item)?;
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    for item in &actions {
         menu.append(item)?;
     }
 
@@ -398,18 +470,29 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             let state = app.state::<AppState>();
             match event.id.as_ref() {
                 id if id.starts_with("mode_") => {
-                    let chord = match id {
-                        "mode_low" => ChordId::Low,
-                        "mode_medium" => ChordId::Medium,
-                        "mode_max" => ChordId::Max,
-                        "mode_max_llm" => ChordId::MaxLlm,
-                        _ => return,
+                    let Some((chord, _)) = TRAY_PROFILES.into_iter().find(|(_, key)| *key == id)
+                    else {
+                        return;
                     };
+                    let Some(items) = app.try_state::<TrayItems>() else {
+                        return;
+                    };
+                    // Native check items toggle on activation. Restore the daemon-confirmed state
+                    // immediately and let the next snapshot decide which profile is selected.
+                    let status = *items.status.lock().unwrap_or_else(|e| e.into_inner());
+                    items.apply_profiles(status);
+                    if !status.writable || status.active == Some(chord) {
+                        return;
+                    }
                     let app = app.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        let _ = app
-                            .state::<AppState>()
-                            .dispatch(IpcRequest::SetChord { chord });
+                        let state = app.state::<AppState>();
+                        let result = state.dispatch(IpcRequest::SetChord { chord });
+                        sync_tray_from_dispatch(&app, &result);
+                        if let Err(error) = result {
+                            eprintln!("PowerChord tray profile change failed: {error:?}");
+                            let _ = state.display_nudge.send(());
+                        }
                     });
                 }
                 "show" => show_or_create_main_window(app),
@@ -436,7 +519,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     }
 
     let _tray = builder.build(app)?;
-    app.manage(TrayItems(items));
+    app.manage(TrayItems {
+        profiles,
+        actions,
+        status: Mutex::default(),
+    });
     Ok(())
 }
 
@@ -454,6 +541,16 @@ pub fn run() {
             .filter(|path| path.is_absolute())
             .expect("--dev-mock requires an absolute POWERCHORD_SOCKET for a private mock daemon")
     });
+    let (activate, activation) = mpsc::sync_channel(1);
+    let result = tauri::async_runtime::block_on(instance::register(activate, minimized, dev_mock));
+    let _instance = match result {
+        Ok(Some(connection)) => connection,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("PowerChord could not register on the desktop session bus: {error}");
+            std::process::exit(1);
+        }
+    };
     let (display_nudge, wake) = mpsc::channel();
     let app_state = AppState {
         dev_mock_socket,
@@ -473,15 +570,22 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(app_state)
         .setup(move |app| {
-            if let Some(window) = app.get_webview_window("main") {
-                attach_window_close_handler(&window);
-            }
-            if let Err(err) = setup_tray(app.handle()) {
-                if minimized {
-                    return Err(err.into());
+            match setup_tray(app.handle()) {
+                Ok(()) => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        attach_window_close_handler(&window);
+                    }
                 }
-                eprintln!("PowerChord tray icon could not be initialized: {err}");
+                Err(err) if minimized => return Err(err.into()),
+                Err(err) => eprintln!("PowerChord tray icon could not be initialized: {err}"),
             }
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                while activation.recv().is_ok() {
+                    let app = handle.clone();
+                    let _ = handle.run_on_main_thread(move || show_or_create_main_window(&app));
+                }
+            });
             spawn_display_session(app.handle().clone(), wake);
             Ok(())
         })
@@ -512,7 +616,9 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
             let state = app_handle.state::<AppState>();
-            if !state.quitting.load(Ordering::Relaxed) {
+            if app_handle.try_state::<TrayItems>().is_some()
+                && !state.quitting.load(Ordering::Relaxed)
+            {
                 api.prevent_exit();
             }
         }
@@ -577,6 +683,35 @@ mod tests {
         IpcResponse::Ok {
             snapshot: Box::new(snapshot),
         }
+    }
+
+    #[test]
+    fn tray_tracks_the_daemon_profile_even_when_changes_are_disabled() {
+        assert_eq!(
+            TRAY_PROFILES.map(|(chord, _)| chord),
+            [ChordId::Low, ChordId::Medium, ChordId::MaxLlm, ChordId::Max,]
+        );
+        let IpcResponse::Ok { mut snapshot } = snapshot_reply(false) else {
+            unreachable!();
+        };
+        snapshot.active_chord = ChordId::MaxLlm;
+        snapshot.read_only = true;
+        let status = TrayProfileStatus::from_reply(&Ok(IpcResponse::Ok { snapshot }));
+        assert_eq!(status.active, Some(ChordId::MaxLlm));
+        assert!(!status.writable);
+        assert_eq!(
+            TrayProfileStatus::from_reply(&Err(IpcError::EmptyResponse)),
+            TrayProfileStatus::default()
+        );
+    }
+
+    #[test]
+    fn tray_locale_trims_trailing_whitespace() {
+        assert!(is_english_locale("en"));
+        assert!(is_english_locale("en\n"));
+        assert!(!is_english_locale("tr"));
+        assert!(!is_english_locale("tr\n"));
+        assert!(!is_english_locale(""));
     }
 
     #[test]

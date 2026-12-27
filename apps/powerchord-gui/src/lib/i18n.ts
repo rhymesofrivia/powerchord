@@ -237,6 +237,10 @@ const descriptions = new Map([
   ["Aktif mod politikası dGPU'yu hazır (D0) tutuyor", "The active profile keeps the GPU ready (D0)"],
   ["Pilde yüksek güç modu açık: fan sesi ve pil tüketimi artacaktır.", "High power mode is on while on battery. Expect more fan noise and faster battery drain."],
   ["discord-phoenix (PID 1939) RTX 4060'ı uyanık tutuyor; pil ömrü kısalabilir.", "discord-phoenix (PID 1939) is keeping the RTX 4060 awake. Battery life may be shorter."],
+  [
+    "Sınırlı görünüm: etkin yerel oturumunuz olmadığı için süreç bilgileri gizlendi, ayarlar değiştirilemez.",
+    "Limited view: process details are hidden and settings are read-only because you do not have an active local session.",
+  ],
 ]);
 
 export const dictionaries = { tr: messages("tr"), en: messages("en") };

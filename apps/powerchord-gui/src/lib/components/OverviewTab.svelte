@@ -30,6 +30,13 @@
         (snapshot.active_chord === "low" || !isExternalDisplayWarning(w)),
     ),
   );
+  const canInspectWarning = $derived(
+    !!warning &&
+      !/^sınırlı görünüm/i.test(warning) &&
+      (isExternalDisplayWarning(warning) ||
+        caps.has_dgpu ||
+        /pil|şarj/i.test(warning)),
+  );
   const devices = $derived(
     (["cpu", "gpu"] as const).map((key) => {
       const gpu = key === "gpu",
@@ -40,7 +47,12 @@
         sleep,
         temp: temperature(t, key),
         fan: fanReading(t, key),
-        usage: sleep ? 0 : Math.round(gpu ? t.gpu_usage_pct : t.cpu_usage_pct),
+        usage: sleep
+          ? 0
+          : Math.max(
+              0,
+              Math.min(100, Math.round(gpu ? t.gpu_usage_pct : t.cpu_usage_pct)),
+            ),
       };
     }),
   );
@@ -76,7 +88,7 @@
         {isExternalDisplayWarning(warning)
           ? $ui.external
           : $ui.description(warning)}
-      </span><button onclick={inspect}>{$ui.inspect}</button>
+      </span>{#if canInspectWarning}<button onclick={inspect}>{$ui.inspect}</button>{/if}
     </div>{/if}
   <div class={["pair", { single: !caps.has_dgpu }]}>
     {#each devices as { key, gpu, sleep, temp, usage, fan }}

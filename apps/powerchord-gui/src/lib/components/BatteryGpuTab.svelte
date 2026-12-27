@@ -227,4 +227,22 @@
   td:last-child {
     white-space: nowrap;
   }
+  select {
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    appearance: none;
+    background:
+      linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 14px
+        center/5px 5px no-repeat,
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%) right 9px
+        center/5px 5px no-repeat,
+      var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 7px 30px 7px 10px;
+  }
+  select:enabled {
+    cursor: pointer;
+  }
 </style>

@@ -40,6 +40,8 @@ Use `sim workload idle` to cool down, `sim hdmi on` to simulate an external moni
 
 The profile name in `powerchord status` follows the saved GUI language (Turkish by default). Use `powerchord mode high` or `powerchord mode unleashed`. The older commands `mode max-llm` and `mode max` still work, and `status --json` retains the same profile IDs.
 
+The desktop launcher reopens the existing PowerChord window if the app is already running in that session. The tray checks the daemon's active profile and disables profile changes while disconnected or read-only.
+
 Quit the GUI from the tray with **Çıkış**. Stop the test daemon in the original shell.
 
 ```bash
