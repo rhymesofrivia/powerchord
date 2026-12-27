@@ -237,6 +237,17 @@ preference survived unchanged (four `#a51d2d` zones, brightness 0, Static,
 timeout off). Physical RGB behavior and custom-curve recovery through
 suspend remain open.
 
+### Installed profile-label update
+
+The AN16-41 received the CLI and GUI binaries built from `fc8cec8`. Both
+installed files matched the release binaries byte for byte. The existing
+daemon stayed active at PID `366035`, and the signed Acer module remained at
+`5CAEB9E2EB03CBFCC552FFC`. The installed CLI reported `Orta` against the
+live daemon. Against an isolated mock daemon, the same CLI printed exactly
+`Yüksek` with Turkish and `High` with English, and `Unleashed` in both.
+The stable JSON and command IDs remained `max-llm` and `max`. The packaged
+GUI labels were not visually rechecked during the update.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).
