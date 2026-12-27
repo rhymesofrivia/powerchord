@@ -17,7 +17,7 @@ cargo test --locked --workspace
 git diff --check
 ```
 
-For UI changes, try the [embedded simulator](docs/GUIDE.md) at 900 × 620 and 1160 × 760. Verify keyboard focus, light and dark themes, and that profile switches keep both fan centers fixed at zero and four-digit RPM. Include a screenshot with simulated data.
+For UI changes, try the [opt-in mock daemon](docs/GUIDE.md#try-a-local-model-workload) at 900 × 620 and 1160 × 760. Verify keyboard focus, light and dark themes, and that profile switches keep both fan centers fixed at zero and four-digit RPM. Include a screenshot with simulated data.
 
 For backend changes, prefer deterministic fixtures in the core crate. Cover missing capabilities and read-only behavior. Keep hardware-specific logic in the backend. Changes to the IPC contract may also need updates in the Tauri commands, TypeScript types and CLI.
 

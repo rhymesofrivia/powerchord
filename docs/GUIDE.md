@@ -8,15 +8,16 @@ Build the workspace first. Run the examples from the repository root as your des
 
 | Goal | Run | What changes |
 | --- | --- | --- |
-| Explore the GUI | `POWERCHORD_SOCKET=/dev/null ./target/debug/powerchord-gui` | Embedded simulator. Preferences may persist. |
+| Use the installed GUI | Launch PowerChord with its real daemon running | The GUI retries automatically when the daemon is offline. |
 | Connect the GUI and CLI to one simulator | Start the mock daemon below | Both clients share its state and temporary TOML file. |
 | Inspect physical sensors | Use the read-only CLI example below | The daemon reads Linux telemetry with hardware writes disabled. |
 
 ### Try a local model workload
 
-In a fresh Bash shell, run the following block. The simulator runs in the background. If startup fails, inspect the log before continuing.
+In a fresh Bash shell, build the developer GUI and start a private mock daemon. Its socket and preferences stay in the temporary directory. If startup fails, inspect the log before continuing.
 
 ```bash
+cargo build --locked -p powerchord-gui --features dev-mock
 demo=$(mktemp -d)
 export POWERCHORD_SOCKET="$demo/demo.sock"
 ./target/debug/powerchordd --mock --no-dbus --config "$demo/demo.toml" >"$demo/log" 2>&1 &
@@ -28,7 +29,8 @@ sleep 1
 In the same shell, launch the app and switch profiles. **Verimli Yüksek** should become active. Watch the fan gauges in **Performans & Fan** as the simulated load changes.
 
 ```bash
-./target/debug/powerchord-gui &
+XDG_CONFIG_HOME="$demo/config" XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/cache" \
+  ./target/debug/powerchord-gui --dev-mock &
 ./target/debug/powerchord mode max-llm
 ./target/debug/powerchord sim workload llm
 ./target/debug/powerchord status --json
@@ -85,8 +87,8 @@ Inspect the model and available sensors before drawing conclusions about support
 
 | Symptom | Check |
 | --- | --- |
-| **Simülasyon** appears unexpectedly | The GUI falls back to its embedded simulator when the daemon is unreachable. Check `POWERCHORD_SOCKET` and run `./target/debug/powerchord status` from the same shell. |
-| CLI and GUI disagree | The embedded simulator has no CLI socket. Start both clients with the same exported socket as above. |
+| The GUI is offline or its readings are stale | Check the real daemon and any `POWERCHORD_SOCKET` override. Run `powerchord status` from the same shell to inspect the connection. |
+| CLI and GUI disagree in a development simulation | Start both clients with the same private socket and launch the opt-in GUI as above. |
 | Controls are disabled | Check the daemon's read-only flag and reported device capabilities. |
 | A change is refused | Settings need an active local session. Over SSH use `sudo`. See [local access](../SECURITY.md). |
 | Settings are not saved | `powerchord status` names the reason. The system configuration must belong to root and be writable only by root: `sudo chown root:root /etc/powerchord/config.toml && sudo chmod 644 /etc/powerchord/config.toml`, then restart the service. |

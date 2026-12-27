@@ -12,6 +12,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [features]
+dev-mock = []
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 

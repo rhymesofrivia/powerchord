@@ -156,7 +156,6 @@ export interface SystemSnapshot {
 
 export interface GuiStateResponse {
   snapshot: SystemSnapshot;
-  connection: "daemon" | "embedded";
 }
 
 export const CHORD_META: Record<

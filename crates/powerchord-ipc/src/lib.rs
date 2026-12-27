@@ -214,17 +214,49 @@ fn trust_server(server_uid: u32, own_uid: u32) -> Result<(), IpcError> {
 
 /// Sends a single NDJSON request over a Unix Domain Socket and waits for one response line.
 pub fn send_request(socket_path: &Path, request: &IpcRequest) -> Result<IpcResponse, IpcError> {
-    let mut stream = UnixStream::connect(socket_path)?;
+    exchange(&mut connect(socket_path)?, request)
+}
+
+/// Verify the daemon snapshot before sending a mutation on the same connection.
+/// A daemon restart or socket replacement cannot route the mutation to a different backend.
+pub fn send_request_checked(
+    socket_path: &Path,
+    request: &IpcRequest,
+    check: impl Fn(&SystemSnapshot) -> Result<(), String>,
+) -> Result<IpcResponse, IpcError> {
+    let mut stream = connect(socket_path)?;
+    if !matches!(request, IpcRequest::GetSnapshot) {
+        match exchange(&mut stream, &IpcRequest::GetSnapshot)? {
+            IpcResponse::Ok { snapshot } => check(&snapshot).map_err(IpcError::Remote)?,
+            IpcResponse::Error { message } => return Err(IpcError::Remote(message)),
+        }
+    }
+    let response = exchange(&mut stream, request)?;
+    if let IpcResponse::Ok { snapshot } = &response {
+        check(snapshot).map_err(IpcError::Remote)?;
+    }
+    Ok(response)
+}
+
+fn connect(socket_path: &Path) -> Result<BufReader<UnixStream>, IpcError> {
+    let stream = UnixStream::connect(socket_path)?;
     trust_server(peer_uid(&stream)?, effective_uid())?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
 
+    Ok(BufReader::new(stream))
+}
+
+fn exchange(
+    stream: &mut BufReader<UnixStream>,
+    request: &IpcRequest,
+) -> Result<IpcResponse, IpcError> {
     let mut payload = serde_json::to_string(request)?;
     payload.push('\n');
-    stream.write_all(payload.as_bytes())?;
-    stream.flush()?;
+    stream.get_mut().write_all(payload.as_bytes())?;
+    stream.get_mut().flush()?;
 
-    let mut reader = BufReader::new(stream.take(MAX_RESPONSE_BYTES));
+    let mut reader = stream.take(MAX_RESPONSE_BYTES);
     let mut line = String::new();
     let bytes = reader.read_line(&mut line)?;
     if bytes == 0 {

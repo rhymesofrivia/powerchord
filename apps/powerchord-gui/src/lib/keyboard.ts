@@ -36,7 +36,7 @@ export function pickedColor(input: HTMLInputElement, saved: string) {
 
 export function keyboardResponse(response: GuiStateResponse, wasMock: boolean) {
   const { snapshot } = response;
-  // A disconnected daemon can fall back to the embedded simulator mid-write.
+  // A simulated snapshot must never confirm a write made from a live view.
   if (!wasMock && snapshot.is_mock) throw new Error();
   const control = snapshot.controls?.controls.find(c => c.id === "keyboard");
   if (control && ["failed", "rejected", "unsupported", "read-only", "mismatch"].includes(control.status)) {

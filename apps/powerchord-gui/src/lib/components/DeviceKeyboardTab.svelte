@@ -15,8 +15,10 @@
     write,
     appearance,
     chooseAppearance,
+    appearanceLocked,
   }: SettingsProps & {
     appearance: Appearance;
+    appearanceLocked: boolean;
     chooseAppearance: (value: Appearance) => void;
   } = $props();
   const config = $derived(snapshot.config),
@@ -130,7 +132,7 @@
         {#each appearances as theme}
           <button
             class="flex"
-            disabled={locked && !snapshot.read_only}
+            disabled={appearanceLocked}
             aria-pressed={appearance === theme.id}
             onclick={() => chooseAppearance(theme.id)}
           >

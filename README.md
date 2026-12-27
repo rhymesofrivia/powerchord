@@ -23,10 +23,9 @@ cd powerchord
 npm --prefix apps/powerchord-gui ci
 npm --prefix apps/powerchord-gui run build
 cargo build --locked --workspace
-POWERCHORD_SOCKET=/dev/null ./target/debug/powerchord-gui
 ```
 
-Look for **Simülasyon** at the top right. The socket override forces the embedded simulator even if a system daemon is running. The app can still save preferences. No kernel module or service installation is required. To exit completely, use the tray menu.
+Follow the [developer simulation guide](docs/GUIDE.md#try-a-local-model-workload) to launch a private mock daemon and opt in to simulation. The normal desktop app requires a real PowerChord daemon and retries automatically if it goes offline.
 
 ## System installation
 

@@ -1,35 +1,38 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use powerchord_core::{
-    AutomationConfig, ChordId, ChordProfile, FanCurve, FanMode, HardwareBackend,
-    KeyboardConfig, MockNitro16Backend, MockWorkload, PowerChordConfig, SystemSnapshot, ThemeId,
-    UsbOffCharging,
+    AutomationConfig, ChordId, ChordProfile, FanCurve, FanMode, KeyboardConfig, MockWorkload,
+    SystemSnapshot, ThemeId, UsbOffCharging,
 };
 use powerchord_ipc::session::{DisplaySessionClient, POLL_INTERVAL};
-use powerchord_ipc::{resolve_client_socket_path, send_request, IpcRequest, IpcResponse};
+use powerchord_ipc::{
+    resolve_client_socket_path, send_request_checked, IpcError, IpcRequest, IpcResponse,
+};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// Combined state returned to the Svelte frontend, including connection source.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct GuiStateResponse {
     pub snapshot: SystemSnapshot,
-    /// `"daemon"` when connected to `powerchordd`, `"embedded"` when running local fallback.
-    pub connection: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "snake_case")]
+enum GuiError {
+    Connection(String),
+    Rejected(String),
 }
 
 pub struct AppState {
-    embedded: Arc<Mutex<MockNitro16Backend>>,
-    window_open: Arc<AtomicBool>,
-    daemon_connected: Arc<AtomicBool>,
-    quitting: Arc<AtomicBool>,
-    /// Wakes the display session thread so that a profile switch is applied without delay.
-    display_nudge: Mutex<mpsc::Sender<()>>,
+    dev_mock_socket: Option<PathBuf>,
+    quitting: AtomicBool,
+    /// Wakes the display session thread when a write can change the active display policy.
+    display_nudge: mpsc::Sender<()>,
 }
 
 /// The frontend shows `active_refresh_hz` as the panel's current rate, but the daemon sends the
@@ -39,18 +42,97 @@ pub struct AppState {
 fn show_observed_refresh(mut snapshot: SystemSnapshot) -> SystemSnapshot {
     if !snapshot.is_mock {
         let display = snapshot.telemetry.display.as_ref();
-        snapshot.telemetry.active_refresh_hz =
-            display.and_then(|display| display.observed_hz()).unwrap_or(0);
+        snapshot.telemetry.active_refresh_hz = display
+            .and_then(|display| display.observed_hz())
+            .unwrap_or(0);
     }
     snapshot
 }
 
-/// Keeps the internal panel in sync while the app runs, including when only the tray is open.
-fn spawn_display_session() -> mpsc::Sender<()> {
-    let (nudge, wake) = mpsc::channel();
+fn exchange(socket: &Path, mock: bool, request: &IpcRequest) -> Result<IpcResponse, IpcError> {
+    if !mock
+        && matches!(
+            request,
+            IpcRequest::SetSimHdmi { .. }
+                | IpcRequest::SetSimDiscordHog { .. }
+                | IpcRequest::SetSimAcPower { .. }
+                | IpcRequest::SetSimWorkload { .. }
+        )
+    {
+        return Err(IpcError::Remote(
+            "Simulation requires the developer mock session".into(),
+        ));
+    }
+    send_request_checked(socket, request, |snapshot| {
+        if snapshot.is_mock != mock {
+            return Err(if mock {
+                "The developer session requires a mock daemon".into()
+            } else {
+                "The desktop app requires a real PowerChord daemon".into()
+            });
+        }
+        if snapshot.read_only
+            && !matches!(
+                request,
+                IpcRequest::GetSnapshot | IpcRequest::ReportDisplay { .. }
+            )
+        {
+            return Err("The PowerChord daemon is read-only".into());
+        }
+        Ok(())
+    })
+}
+
+impl AppState {
+    fn exchange(&self, request: &IpcRequest) -> Result<IpcResponse, IpcError> {
+        if let Some(socket) = &self.dev_mock_socket {
+            exchange(socket, true, request)
+        } else {
+            exchange(&resolve_client_socket_path(), false, request)
+        }
+    }
+
+    fn dispatch(&self, request: IpcRequest) -> Result<GuiStateResponse, GuiError> {
+        match self.exchange(&request) {
+            Ok(IpcResponse::Ok { snapshot }) => {
+                if !matches!(request, IpcRequest::GetSnapshot) {
+                    let _ = self.display_nudge.send(());
+                }
+                Ok(GuiStateResponse {
+                    snapshot: show_observed_refresh(*snapshot),
+                })
+            }
+            Ok(IpcResponse::Error { message }) if !matches!(request, IpcRequest::GetSnapshot) => {
+                Err(GuiError::Rejected(message))
+            }
+            Ok(IpcResponse::Error { message }) => Err(GuiError::Connection(message)),
+            Err(error) => {
+                if !matches!(request, IpcRequest::GetSnapshot) {
+                    let _ = self.display_nudge.send(());
+                }
+                Err(GuiError::Connection(error.to_string()))
+            }
+        }
+    }
+}
+
+/// Polls even with the window closed so the tray follows daemon availability.
+fn spawn_display_session(app: AppHandle, wake: mpsc::Receiver<()>) {
     thread::spawn(move || {
-        let mut client = DisplaySessionClient::for_desktop(|request| {
-            send_request(&resolve_client_socket_path(), request)
+        let mut enabled = false;
+        let mut client = DisplaySessionClient::for_desktop(move |request| {
+            let reply = app.state::<AppState>().exchange(request);
+            if matches!(request, IpcRequest::GetSnapshot) {
+                let writable =
+                    matches!(&reply, Ok(IpcResponse::Ok { snapshot }) if !snapshot.read_only);
+                if enabled != writable {
+                    enabled = writable;
+                    let handle = app.clone();
+                    let _ = app
+                        .run_on_main_thread(move || set_tray_profiles_enabled(&handle, writable));
+                }
+            }
+            reply
         });
         loop {
             client.step();
@@ -61,131 +143,32 @@ fn spawn_display_session() -> mpsc::Sender<()> {
             }
         }
     });
-    nudge
-}
-
-impl AppState {
-    fn new(initially_open: bool) -> Self {
-        let config_path = PowerChordConfig::default_config_path();
-        let embedded = Arc::new(Mutex::new(MockNitro16Backend::new(Some(config_path))));
-        let window_open = Arc::new(AtomicBool::new(initially_open));
-        let daemon_connected = Arc::new(AtomicBool::new(false));
-        let quitting = Arc::new(AtomicBool::new(false));
-        let display_nudge = Mutex::new(spawn_display_session());
-
-        let ticker = Arc::clone(&embedded);
-        let ticker_win = Arc::clone(&window_open);
-        let ticker_daemon = Arc::clone(&daemon_connected);
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_secs(1));
-            // Pause embedded simulator ticks while window is destroyed or daemon is active.
-            if !ticker_win.load(Ordering::Relaxed) || ticker_daemon.load(Ordering::Relaxed) {
-                continue;
-            }
-            if let Ok(mut guard) = ticker.lock() {
-                guard.tick();
-            }
-        });
-
-        Self {
-            embedded,
-            window_open,
-            daemon_connected,
-            quitting,
-            display_nudge,
-        }
-    }
-
-    fn apply_embedded(&self, request: IpcRequest) -> Result<SystemSnapshot, String> {
-        let mut backend = self
-            .embedded
-            .lock()
-            .map_err(|_| "embedded backend mutex poisoned".to_string())?;
-
-        let result = match request {
-            IpcRequest::GetSnapshot => Ok(()),
-            IpcRequest::SetChord { chord } => backend.set_chord(chord),
-            IpcRequest::SetFanMode { mode } => backend.set_fan_mode(mode),
-            IpcRequest::SetDgpuTgpLimit { watts } => backend.set_dgpu_tgp_limit(watts),
-            IpcRequest::UpdateChordProfile { profile } => backend.update_chord_profile(profile),
-            IpcRequest::SetFanCurves {
-                chord,
-                cpu_curve,
-                gpu_curve,
-            } => backend.set_fan_curves(chord, cpu_curve, gpu_curve),
-            IpcRequest::SetBatteryChargeLimit80 { enabled } => {
-                backend.set_battery_charge_limit_80(enabled)
-            }
-            IpcRequest::SetAutomation { automation } => backend.set_automation(automation),
-            IpcRequest::SetKeyboard { keyboard } => backend.set_keyboard(keyboard),
-            IpcRequest::SetUsbOffCharging { mode } => backend.set_usb_off_charging(mode),
-            IpcRequest::SetLcdOverdrive { enabled } => backend.set_lcd_overdrive(enabled),
-            IpcRequest::SetBootSound { enabled } => backend.set_boot_sound(enabled),
-            IpcRequest::SetTheme { theme } => backend.set_theme(theme),
-            IpcRequest::ReleaseDgpuProcess { pid, start_time } => backend
-                .confirm_dgpu_process(pid, start_time)
-                .and_then(|()| backend.release_dgpu_process(pid)),
-            IpcRequest::ResetGpuClocks => backend.reset_gpu_clocks(),
-            IpcRequest::SetSimHdmi { connected } => backend.set_sim_hdmi(connected),
-            IpcRequest::SetSimDiscordHog { enabled } => backend.set_sim_discord_hog(enabled),
-            IpcRequest::SetSimAcPower { on_ac } => backend.set_sim_ac_power(on_ac),
-            IpcRequest::SetSimWorkload { workload } => backend.set_sim_workload(workload),
-            IpcRequest::ReportDisplay { report } => backend.report_display(report),
-        };
-
-        result.map_err(|e| e.to_string())?;
-        Ok(backend.snapshot())
-    }
-
-    fn dispatch(&self, request: IpcRequest) -> Result<GuiStateResponse, String> {
-        let socket = resolve_client_socket_path();
-        let changes_state = !matches!(request, IpcRequest::GetSnapshot);
-        match send_request(&socket, &request) {
-            Ok(IpcResponse::Ok { snapshot }) => {
-                self.daemon_connected.store(true, Ordering::Relaxed);
-                if changes_state {
-                    if let Ok(nudge) = self.display_nudge.lock() {
-                        let _ = nudge.send(());
-                    }
-                }
-                Ok(GuiStateResponse {
-                    snapshot: show_observed_refresh(*snapshot),
-                    connection: "daemon",
-                })
-            }
-            Ok(IpcResponse::Error { message }) => {
-                self.daemon_connected.store(true, Ordering::Relaxed);
-                Err(message)
-            }
-            Err(_) => {
-                self.daemon_connected.store(false, Ordering::Relaxed);
-                let snapshot = self.apply_embedded(request)?;
-                Ok(GuiStateResponse {
-                    snapshot,
-                    connection: "embedded",
-                })
-            }
-        }
-    }
 }
 
 #[tauri::command]
-fn get_state(state: State<'_, AppState>) -> Result<GuiStateResponse, String> {
-    state.dispatch(IpcRequest::GetSnapshot)
+async fn get_state(app: AppHandle) -> Result<GuiStateResponse, GuiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().dispatch(IpcRequest::GetSnapshot)
+    })
+    .await
+    .map_err(|error| GuiError::Connection(error.to_string()))?
 }
 
 #[tauri::command]
-fn set_chord(state: State<'_, AppState>, chord: ChordId) -> Result<GuiStateResponse, String> {
+fn set_chord(state: State<'_, AppState>, chord: ChordId) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetChord { chord })
 }
 
 #[tauri::command]
-fn set_fan_mode(state: State<'_, AppState>, mode: FanMode) -> Result<GuiStateResponse, String> {
+fn set_fan_mode(state: State<'_, AppState>, mode: FanMode) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetFanMode { mode })
 }
 
 #[tauri::command]
-fn set_dgpu_tgp_limit(state: State<'_, AppState>, watts: u16) -> Result<GuiStateResponse, String> {
+fn set_dgpu_tgp_limit(
+    state: State<'_, AppState>,
+    watts: u16,
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetDgpuTgpLimit { watts })
 }
 
@@ -193,7 +176,7 @@ fn set_dgpu_tgp_limit(state: State<'_, AppState>, watts: u16) -> Result<GuiState
 fn update_chord_profile(
     state: State<'_, AppState>,
     profile: ChordProfile,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::UpdateChordProfile { profile })
 }
 
@@ -203,7 +186,7 @@ fn set_fan_curves(
     chord: ChordId,
     cpu_curve: FanCurve,
     gpu_curve: FanCurve,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetFanCurves {
         chord,
         cpu_curve,
@@ -215,7 +198,7 @@ fn set_fan_curves(
 fn set_battery_charge_limit_80(
     state: State<'_, AppState>,
     enabled: bool,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetBatteryChargeLimit80 { enabled })
 }
 
@@ -223,7 +206,7 @@ fn set_battery_charge_limit_80(
 fn set_automation(
     state: State<'_, AppState>,
     automation: AutomationConfig,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetAutomation { automation })
 }
 
@@ -231,7 +214,7 @@ fn set_automation(
 fn set_keyboard(
     state: State<'_, AppState>,
     keyboard: KeyboardConfig,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetKeyboard { keyboard })
 }
 
@@ -239,7 +222,7 @@ fn set_keyboard(
 fn set_usb_off_charging(
     state: State<'_, AppState>,
     mode: UsbOffCharging,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetUsbOffCharging { mode })
 }
 
@@ -247,17 +230,17 @@ fn set_usb_off_charging(
 fn set_lcd_overdrive(
     state: State<'_, AppState>,
     enabled: bool,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetLcdOverdrive { enabled })
 }
 
 #[tauri::command]
-fn set_boot_sound(state: State<'_, AppState>, enabled: bool) -> Result<GuiStateResponse, String> {
+fn set_boot_sound(state: State<'_, AppState>, enabled: bool) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetBootSound { enabled })
 }
 
 #[tauri::command]
-fn set_theme(state: State<'_, AppState>, theme: ThemeId) -> Result<GuiStateResponse, String> {
+fn set_theme(state: State<'_, AppState>, theme: ThemeId) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetTheme { theme })
 }
 
@@ -266,12 +249,12 @@ fn release_dgpu_process(
     state: State<'_, AppState>,
     pid: u32,
     start_time: Option<u64>,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::ReleaseDgpuProcess { pid, start_time })
 }
 
 #[tauri::command]
-fn set_sim_hdmi(state: State<'_, AppState>, connected: bool) -> Result<GuiStateResponse, String> {
+fn set_sim_hdmi(state: State<'_, AppState>, connected: bool) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetSimHdmi { connected })
 }
 
@@ -279,12 +262,12 @@ fn set_sim_hdmi(state: State<'_, AppState>, connected: bool) -> Result<GuiStateR
 fn set_sim_discord_hog(
     state: State<'_, AppState>,
     enabled: bool,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetSimDiscordHog { enabled })
 }
 
 #[tauri::command]
-fn set_sim_ac_power(state: State<'_, AppState>, on_ac: bool) -> Result<GuiStateResponse, String> {
+fn set_sim_ac_power(state: State<'_, AppState>, on_ac: bool) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetSimAcPower { on_ac })
 }
 
@@ -292,44 +275,37 @@ fn set_sim_ac_power(state: State<'_, AppState>, on_ac: bool) -> Result<GuiStateR
 fn set_sim_workload(
     state: State<'_, AppState>,
     workload: MockWorkload,
-) -> Result<GuiStateResponse, String> {
+) -> Result<GuiStateResponse, GuiError> {
     state.dispatch(IpcRequest::SetSimWorkload { workload })
 }
 
-fn attach_window_close_handler(app: &AppHandle, window: &tauri::WebviewWindow) {
-    let win_flag = Arc::clone(&app.state::<AppState>().window_open);
+fn attach_window_close_handler(window: &tauri::WebviewWindow) {
     let win_clone = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             // Destroy WebView instead of hiding so background tray mode uses 0 MB WebView RAM.
             api.prevent_close();
-            win_flag.store(false, Ordering::Relaxed);
             let _ = win_clone.destroy();
         }
     });
 }
 
 fn show_or_create_main_window(app: &AppHandle) {
-    let state = app.state::<AppState>();
-
     if let Some(window) = app.get_webview_window("main") {
-        state.window_open.store(true, Ordering::Relaxed);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return;
     }
 
-    if let Ok(window) =
-        WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-            .title("PowerChord")
-            .inner_size(1160.0, 760.0)
-            .min_inner_size(900.0, 620.0)
-            .resizable(true)
-            .build()
+    if let Ok(window) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("PowerChord")
+        .inner_size(1160.0, 760.0)
+        .min_inner_size(900.0, 620.0)
+        .resizable(true)
+        .build()
     {
-        state.window_open.store(true, Ordering::Relaxed);
-        attach_window_close_handler(app, &window);
+        attach_window_close_handler(&window);
         let _ = window.set_focus();
     }
 }
@@ -372,12 +348,30 @@ fn set_tray_language(app: AppHandle, english: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn set_tray_profiles_enabled(app: &AppHandle, enabled: bool) {
+    if let Some(items) = app.try_state::<TrayItems>() {
+        for item in items
+            .0
+            .iter()
+            .filter(|item| item.id().as_ref().starts_with("mode_"))
+        {
+            let _ = item.set_enabled(enabled);
+        }
+    }
+}
+
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let english = tray_english(app);
     let items = TRAY_LABELS
         .into_iter()
         .map(|(id, tr, en)| {
-            MenuItem::with_id(app, id, if english { en } else { tr }, true, None::<&str>)
+            MenuItem::with_id(
+                app,
+                id,
+                if english { en } else { tr },
+                !id.starts_with("mode_"),
+                None::<&str>,
+            )
         })
         .collect::<tauri::Result<Vec<_>>>()?;
     let menu = Menu::new(app)?;
@@ -395,24 +389,19 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             let state = app.state::<AppState>();
             match event.id.as_ref() {
-                "mode_low" => {
-                    let _ = state.dispatch(IpcRequest::SetChord {
-                        chord: ChordId::Low,
-                    });
-                }
-                "mode_medium" => {
-                    let _ = state.dispatch(IpcRequest::SetChord {
-                        chord: ChordId::Medium,
-                    });
-                }
-                "mode_max" => {
-                    let _ = state.dispatch(IpcRequest::SetChord {
-                        chord: ChordId::Max,
-                    });
-                }
-                "mode_max_llm" => {
-                    let _ = state.dispatch(IpcRequest::SetChord {
-                        chord: ChordId::MaxLlm,
+                id if id.starts_with("mode_") => {
+                    let chord = match id {
+                        "mode_low" => ChordId::Low,
+                        "mode_medium" => ChordId::Medium,
+                        "mode_max" => ChordId::Max,
+                        "mode_max_llm" => ChordId::MaxLlm,
+                        _ => return,
+                    };
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = app
+                            .state::<AppState>()
+                            .dispatch(IpcRequest::SetChord { chord });
                     });
                 }
                 "show" => show_or_create_main_window(app),
@@ -446,18 +435,38 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let minimized = std::env::args().any(|arg| matches!(arg.as_str(), "--minimized" | "--tray"));
-    let app_state = AppState::new(!minimized);
+    let dev_mock = std::env::args().any(|arg| arg == "--dev-mock");
+    let dev_mock_socket = dev_mock.then(|| {
+        assert!(
+            cfg!(feature = "dev-mock") && !minimized,
+            "--dev-mock requires a developer build and a normal window launch"
+        );
+        std::env::var_os("POWERCHORD_SOCKET")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .expect("--dev-mock requires an absolute POWERCHORD_SOCKET for a private mock daemon")
+    });
+    let (display_nudge, wake) = mpsc::channel();
+    let app_state = AppState {
+        dev_mock_socket,
+        quitting: AtomicBool::new(false),
+        display_nudge,
+    };
     let mut context = tauri::generate_context!();
     if minimized {
         // Tauri creates configured windows before setup. Skip WebKit entirely.
-        context.config_mut().app.windows.retain(|w| w.label != "main");
+        context
+            .config_mut()
+            .app
+            .windows
+            .retain(|w| w.label != "main");
     }
 
     let app = tauri::Builder::default()
         .manage(app_state)
         .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
-                attach_window_close_handler(app.handle(), &window);
+                attach_window_close_handler(&window);
             }
             if let Err(err) = setup_tray(app.handle()) {
                 if minimized {
@@ -465,6 +474,7 @@ pub fn run() {
                 }
                 eprintln!("PowerChord tray icon could not be initialized: {err}");
             }
+            spawn_display_session(app.handle().clone(), wake);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -507,6 +517,160 @@ mod tests {
     use powerchord_core::display::{
         DisplayBackendKind, DisplayReport, DisplaySyncStatus, ObservedMode,
     };
+    use powerchord_core::{HardwareBackend, MockNitro16Backend};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+
+    struct TestSocket(PathBuf);
+
+    impl TestSocket {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("pc-gui-{name}-{}.sock", std::process::id()));
+            Self(path)
+        }
+
+        fn listen(&self) -> UnixListener {
+            UnixListener::bind(&self.0).unwrap()
+        }
+    }
+
+    impl Drop for TestSocket {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn accept(listener: &UnixListener) -> BufReader<UnixStream> {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        BufReader::new(stream)
+    }
+
+    fn read_request(stream: &mut BufReader<UnixStream>) -> Option<IpcRequest> {
+        let mut line = String::new();
+        if stream.read_line(&mut line).unwrap() == 0 {
+            return None;
+        }
+        Some(serde_json::from_str(&line).unwrap())
+    }
+
+    fn reply(stream: &mut BufReader<UnixStream>, response: IpcResponse) {
+        serde_json::to_writer(stream.get_mut(), &response).unwrap();
+        stream.get_mut().write_all(b"\n").unwrap();
+    }
+
+    fn snapshot_reply(mock: bool) -> IpcResponse {
+        let mut snapshot = MockNitro16Backend::in_memory().snapshot();
+        snapshot.is_mock = mock;
+        IpcResponse::Ok {
+            snapshot: Box::new(snapshot),
+        }
+    }
+
+    #[test]
+    fn production_rejects_mock_reads_and_never_sends_a_write_to_it() {
+        let socket = TestSocket::new("mock-rejection");
+        let listener = socket.listen();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let mut stream = accept(&listener);
+                assert_eq!(read_request(&mut stream), Some(IpcRequest::GetSnapshot));
+                reply(&mut stream, snapshot_reply(true));
+                assert_eq!(read_request(&mut stream), None);
+            }
+        });
+        for request in [
+            IpcRequest::GetSnapshot,
+            IpcRequest::SetChord {
+                chord: ChordId::Low,
+            },
+        ] {
+            let error = exchange(&socket.0, false, &request).unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("requires a real PowerChord daemon"));
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn production_reports_transport_failure_then_reads_a_live_snapshot_on_reconnect() {
+        let socket = TestSocket::new("reconnect");
+        assert!(exchange(&socket.0, false, &IpcRequest::GetSnapshot).is_err());
+        let change = IpcRequest::SetChord {
+            chord: ChordId::Max,
+        };
+        assert!(exchange(&socket.0, false, &change).is_err());
+        let listener = socket.listen();
+        let server = thread::spawn(move || {
+            let mut stream = accept(&listener);
+            assert_eq!(read_request(&mut stream), Some(IpcRequest::GetSnapshot));
+            reply(&mut stream, snapshot_reply(false));
+            assert_eq!(
+                read_request(&mut stream),
+                Some(IpcRequest::SetChord {
+                    chord: ChordId::Max
+                })
+            );
+            drop(stream); // The original connection disappears before it confirms the write.
+
+            let mut stream = accept(&listener);
+            assert_eq!(read_request(&mut stream), Some(IpcRequest::GetSnapshot));
+            reply(&mut stream, snapshot_reply(false));
+            assert_eq!(read_request(&mut stream), None);
+        });
+        assert!(matches!(
+            exchange(&socket.0, false, &change),
+            Err(IpcError::EmptyResponse)
+        ));
+        assert!(
+            matches!(exchange(&socket.0, false, &IpcRequest::GetSnapshot),
+            Ok(IpcResponse::Ok { snapshot }) if !snapshot.is_mock)
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn explicit_developer_session_can_use_mock_ipc_but_has_no_offline_fallback() {
+        let socket = TestSocket::new("mock-opt-in");
+        let listener = socket.listen();
+        let (display_nudge, _) = mpsc::channel();
+        let state = AppState {
+            dev_mock_socket: Some(socket.0.clone()),
+            quitting: AtomicBool::new(false),
+            display_nudge,
+        };
+        let server = thread::spawn(move || {
+            let mut stream = accept(&listener);
+            assert_eq!(read_request(&mut stream), Some(IpcRequest::GetSnapshot));
+            reply(&mut stream, snapshot_reply(true));
+            assert_eq!(
+                read_request(&mut stream),
+                Some(IpcRequest::SetSimHdmi { connected: true })
+            );
+            reply(&mut stream, snapshot_reply(true));
+        });
+        assert!(
+            state
+                .dispatch(IpcRequest::SetSimHdmi { connected: true })
+                .unwrap()
+                .snapshot
+                .is_mock
+        );
+        server.join().unwrap();
+        assert!(matches!(
+            state.dispatch(IpcRequest::GetSnapshot),
+            Err(GuiError::Connection(_))
+        ));
+        assert!(matches!(
+            state.dispatch(IpcRequest::SetSimHdmi { connected: false }),
+            Err(GuiError::Connection(_))
+        ));
+    }
 
     fn shown_hz(snapshot: &SystemSnapshot) -> u16 {
         show_observed_refresh(snapshot.clone())

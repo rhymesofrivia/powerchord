@@ -23,10 +23,9 @@ cd powerchord
 npm --prefix apps/powerchord-gui ci
 npm --prefix apps/powerchord-gui run build
 cargo build --locked --workspace
-POWERCHORD_SOCKET=/dev/null ./target/debug/powerchord-gui
 ```
 
-Sağ üstte **Simülasyon** yazısını görmelisin. Son komut, sistem servisi açık olsa bile dahili simülatörü kullanır. Tercihler diske kaydedilebilir. Bu deneme için çekirdek modülü veya servis kurmana gerek yok. Tamamen kapatmak için sistem tepsisindeki menüyü kullan.
+Özel bir simülasyon servisi başlatmak ve simülasyonu açıkça etkinleştirmek için [geliştirici kılavuzunu](docs/GUIDE.md#try-a-local-model-workload) izle. Normal masaüstü uygulaması gerçek PowerChord servisine bağlanır ve bağlantı kesilirse otomatik olarak yeniden dener.
 
 ## Ekranlar
 

@@ -30,7 +30,7 @@
   let t = $derived(snapshot?.telemetry);
   let busy = $state(false),
     offline = $state(false);
-  let error = $state<{ keyboard: boolean; reason: string }>();
+  let error = $state<{ kind: "unconfirmed" | "keyboard" | "other"; reason?: string }>();
   let history = $state.raw<{ cpu: number | null; gpu: number | null }[]>([]);
   let revision = 0,
     reading = false;
@@ -52,6 +52,7 @@
   });
   function chooseAppearance(value: Appearance) {
     if (!snapshot || value === appearance) return;
+    if (busy || offline) return;
     if (snapshot.read_only) {
       localAppearance = value;
       rememberLocalAppearance(value);
@@ -111,8 +112,15 @@
     try {
       apply(await action());
     } catch (cause) {
-      const reason = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "";
-      error = { keyboard: setting === "keyboard", reason };
+      if (cause && typeof cause === "object" && "kind" in cause && cause.kind === "connection") {
+        offline = true;
+        error = { kind: "unconfirmed" };
+      } else {
+        const reason =
+          cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string"
+            ? cause.message : typeof cause === "string" ? cause : "";
+        error = { kind: setting === "keyboard" ? "keyboard" : "other", reason };
+      }
     } finally {
       revision++;
       busy = false;
@@ -274,11 +282,16 @@
       <div class="content" role="tabpanel" aria-labelledby={tab}>
         {#if offline || error}<div role="alert" class="between notice">
             {#if offline}
-              {$ui.disconnected}
+              <div>
+                {$ui.disconnected}
+                {#if error?.kind === "unconfirmed"}<small>{$ui.unconfirmedChange}</small>{/if}
+              </div>
+              <button onclick={poll}>{$ui.retryNow}</button>
             {:else}
               <div>
-                {error?.keyboard ? $ui.keyboardFailed : $ui.failed}
-                {#if error?.keyboard && error.reason}<small>{error.reason}</small>{/if}
+                {error?.kind === "unconfirmed" ? $ui.unconfirmedChange
+                  : error?.kind === "keyboard" ? $ui.keyboardFailed : $ui.failed}
+                {#if error?.kind === "keyboard" && error.reason}<small>{error.reason}</small>{/if}
               </div>
               <button
                 onclick={() => (error = undefined)}
@@ -303,14 +316,14 @@
             {write}
             appearance={appearance ?? snapshot.config.theme}
             {chooseAppearance}
+            appearanceLocked={busy || offline}
           />
         {/if}
       </div>
     {/key}
   {:else}<div class="content">
-      {offline
-        ? $ui.retry
-        : $ui.connecting}
+      <div role="status">{offline ? $ui.retry : $ui.connecting}</div>
+      {#if offline}<button onclick={poll}>{$ui.retryNow}</button>{/if}
     </div>{/if}
 </div>
 

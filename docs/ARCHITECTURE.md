@@ -64,7 +64,7 @@ The watt values stored in the built-in profiles (45, 70, 90 and 140 W) belong to
 - `auth.rs` classifies every request. A new `IpcRequest` does not compile until it is classified. The policy is in [SECURITY.md](../SECURITY.md).
 - Added fields are optional, so older clients and daemons can still talk to each other.
 - `dbus_bridge.rs` serves `org.freedesktop.UPower.PowerProfiles` and `net.hadess.PowerProfiles` from shared state: `power-saver` is `low`, `balanced` is `medium`, `performance` is `max` or `max-llm`. `HoldProfile` overrides the profile temporarily and pauses automation. The user's own choice stays the saved one. The bridge starts in the background, so the names can appear shortly after the socket. If another service owns them, the daemon continues without the bridge.
-- Without a daemon the GUI runs an embedded simulator and says so in the header. Closing the window destroys the WebView and keeps the tray.
+- The GUI needs a live daemon. It retains the last readings as stale while reconnecting and disables device controls. Only a developer build launched with `--dev-mock` accepts a mock daemon. Closing the window destroys the WebView and keeps the tray.
 
 ### 5. Sensors and cooling
 - Channels are matched by driver, device path and label, never by `hwmonN` or `cardN`. Fans without a documented CPU or GPU meaning stay unassigned. ACPI zones do not stand in for a CPU sensor.
