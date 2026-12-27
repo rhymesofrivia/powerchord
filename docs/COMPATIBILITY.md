@@ -166,10 +166,11 @@ snapshot confirmed it. Furkan then said he had already adjusted the lighting
 himself. No further write was made. Physical restoration and persistence
 across GUI/daemon restart, reboot, suspend and AC changes remain unverified.
 
-After the signed driver upgrade, Furkan reported that the physical RGB test
-with Mia passed on the updated module (`5CAEB9E2EB03CBFCC552FFC`). The report
-did not specify individual results for zone order, channel accuracy,
-restoration, or persistence through the P0 transitions.
+The test transcript places the RGB checks before the signed driver upgrade.
+It confirms that the zones could be adjusted individually. When checking four
+different colors at once, the daemon reported four identical saved colors,
+so the exact simultaneous physical order and color mapping remain open.
+The transcript contains no RGB test after `5CAEB9E2EB03CBFCC552FFC` loaded.
 
 ### Signed driver update and supervised fan checks
 
