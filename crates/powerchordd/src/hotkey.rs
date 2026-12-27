@@ -22,7 +22,7 @@ const INPUT_EVENT_SIZE: usize = TIMEVAL_HEADER_SIZE + 8;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
-/// Mode-key cycle: `Orta -> Verimli Yüksek -> Unleashed -> Orta`.
+/// Mode-key cycle: `Orta -> Yüksek -> Unleashed -> Orta`.
 pub fn next_mode_key_chord(current: ChordId) -> ChordId {
     match current {
         ChordId::Low => ChordId::Medium,

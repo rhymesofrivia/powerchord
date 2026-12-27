@@ -173,12 +173,12 @@ export const CHORD_META: Record<
     badge: "Günlük Kullanım",
   },
   max: {
-    title: "Maksimum / Oyun",
+    title: "Unleashed",
     subtitle: "165 Hz · 140W TGP · Overdrive Açık",
     badge: "Tam Performans",
   },
   "max-llm": {
-    title: "Maksimum / Yerel LLM",
+    title: "Yüksek",
     subtitle: "90W Tatlı Nokta · CPU Boost Kapalı",
     badge: "Verimli AI",
   },

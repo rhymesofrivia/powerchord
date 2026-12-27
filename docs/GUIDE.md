@@ -26,7 +26,7 @@ sleep 1
 ./target/debug/powerchord status || cat "$demo/log"
 ```
 
-In the same shell, launch the app and switch profiles. **Verimli Yüksek** should become active. Watch the fan gauges in **Performans & Fan** as the simulated load changes.
+In the same shell, launch the app and switch profiles. **Yüksek** should become active. Watch the fan gauges in **Performans & Fan** as the simulated load changes.
 
 ```bash
 XDG_CONFIG_HOME="$demo/config" XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/cache" \

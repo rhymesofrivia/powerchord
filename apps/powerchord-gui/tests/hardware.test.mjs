@@ -184,7 +184,10 @@ test("profile keys, fan accessibility values and known process descriptions", ()
     assert.deepEqual(Object.keys(m.profiles), ["low", "medium", "max-llm", "max"]);
     assert.equal(m.description("unknown diagnostic"), "unknown diagnostic");
     assert.equal(m.pct(undefined), "—");
+    assert.equal(m.profiles.max, "Unleashed");
   }
+  assert.equal(tr.profiles["max-llm"], "Yüksek");
+  assert.equal(en.profiles["max-llm"], "High");
   assert.equal(en.pointValue(60, 45), "45% at 60°C");
   assert.equal(tr.pointValue(60, 45), "60°C için %45");
   assert.equal(en.description("NVML GPU süreci"), "NVML GPU process");

@@ -314,8 +314,8 @@ fn show_or_create_main_window(app: &AppHandle) {
 const TRAY_LABELS: [(&str, &str, &str); 6] = [
     ("mode_low", "Düşük Mod", "Low Mode"),
     ("mode_medium", "Orta Mod", "Medium Mode"),
-    ("mode_max", "Maksimum Mod", "Maximum Mode"),
-    ("mode_max_llm", "Maksimum (LLM)", "Maximum (LLM)"),
+    ("mode_max", ChordId::Max.display_name_tr(), "Unleashed"),
+    ("mode_max_llm", ChordId::MaxLlm.display_name_tr(), "High"),
     ("show", "PowerChord'u Göster", "Show PowerChord"),
     ("quit", "Çıkış", "Quit"),
 ];

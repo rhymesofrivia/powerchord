@@ -43,10 +43,10 @@ cargo build --locked --workspace
 | --- | --- | --- | ---: |
 | Düşük | `low` | Uyku (D3cold) | 60 Hz |
 | Orta | `medium` | Serin denge (~%62 azami saat, ~75 °C) | 165 Hz |
-| Verimli Yüksek | `max-llm` | Verimli tavan (~%80 azami saat, ≤86 °C) | 165 Hz |
+| Yüksek | `max-llm` | Verimli tavan (~%80 azami saat, ≤86 °C) | 165 Hz |
 | Unleashed | `max` | Serbest (firmware tavanı) | 165 Hz |
 
-Doğrudan Watt sınırı destekleyen GPU’larda `powerchord tgp <W>` ile açık bir sınır verebilirsin (`default` ile temizlenir). Watt yazımı kilitli mobil VBIOS GPU’larda PowerChord canlı Watt ve aktif firmware tavanını gösterir, yukarıdaki oransal saat/sıcaklık dengelemesini otomatik uygular — uyuyan GPU’yu asla uyandırmaz ve kapanışta sıfırlar. **Pil & GPU** sekmesinden **Oyun** ve **Yerel LLM** algılandığında hangi profile geçileceğini seçebilirsin. Acer Nitro v4 dizüstü bilgisayarlarda fiziksel mod tuşu **Orta → Verimli Yüksek → Unleashed** arasında LED renkleriyle (`sarı → kırmızı → mor`) senkronize geçiş yapar. İstenen yenileme hızını desteklemeyen ekran mevcut modunda kalır. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
+Doğrudan Watt sınırı destekleyen GPU’larda `powerchord tgp <W>` ile açık bir sınır verebilirsin (`default` ile temizlenir). Watt yazımı kilitli mobil VBIOS GPU’larda PowerChord canlı Watt ve aktif firmware tavanını gösterir, yukarıdaki oransal saat/sıcaklık dengelemesini otomatik uygular — uyuyan GPU’yu asla uyandırmaz ve kapanışta sıfırlar. **Pil & GPU** sekmesinden **Oyun** ve **Yerel LLM** algılandığında hangi profile geçileceğini seçebilirsin. Acer Nitro v4 dizüstü bilgisayarlarda fiziksel mod tuşu **Orta → Yüksek → Unleashed** arasında LED renkleriyle (`sarı → kırmızı → mor`) senkronize geçiş yapar. İstenen yenileme hızını desteklemeyen ekran mevcut modunda kalır. **Manuel** fan ayarı minimum hızı belirler. Sıcaklık artınca eğri fanı hızlandırabilir.
 
 Ayarları değiştirmek için etkin bir yerel oturum gerekir. SSH üzerinden `sudo` kullan.
 

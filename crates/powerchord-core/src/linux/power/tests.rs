@@ -1823,7 +1823,7 @@ fn universal_profile_clock_pacing_scales_per_gpu_and_respects_thermals() {
     assert_eq!(cool, hot + 30);
     assert_eq!(compute_paced_clock_mhz(3105, med, Some(rtx4060_med), Some(50.0)), rtx4060_med);
 
-    // Verimli Yüksek caps at ~80% and begins stepping down at 84 °C to stay under 86 °C.
+    // Yüksek caps at ~80% and begins stepping down at 84 °C to stay under 86 °C.
     let eff_base = compute_paced_clock_mhz(3105, eff, None, Some(70.0));
     assert_eq!(eff_base, 2490);
     assert_eq!(compute_paced_clock_mhz(3105, eff, Some(eff_base), Some(85.0)), eff_base - 45);

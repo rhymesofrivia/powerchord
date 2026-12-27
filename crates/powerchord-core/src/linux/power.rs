@@ -599,7 +599,7 @@ impl LinuxStandardBackend {
     }
 
     /// Reconciles either an explicit `dgpu_clock_cap_mhz` override or the universal per-profile
-    /// thermal/clock pacing (`Orta`: ~62% / 75 °C, `Verimli Yüksek`: ~80% / ≤86 °C,
+    /// thermal/clock pacing (`Orta`: ~62% / 75 °C, `Yüksek`: ~80% / ≤86 °C,
     /// `Unleashed`/`Düşük`: uncapped) without ever waking a sleeping GPU.
     pub(super) fn reconcile_gpu_clock_cap(&mut self) {
         const MIN_GPU_CLOCK_CAP_MHZ: u32 = 600;

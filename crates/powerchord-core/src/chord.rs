@@ -18,12 +18,12 @@ pub enum ChordId {
 impl ChordId {
     pub const ALL: [ChordId; 4] = [ChordId::Low, ChordId::Medium, ChordId::Max, ChordId::MaxLlm];
 
-    pub fn display_name_tr(self) -> &'static str {
+    pub const fn display_name_tr(self) -> &'static str {
         match self {
             ChordId::Low => "Düşük / Pil",
             ChordId::Medium => "Orta / Dengeli",
-            ChordId::Max => "Maksimum / Oyun",
-            ChordId::MaxLlm => "Maksimum / Yerel LLM",
+            ChordId::Max => "Unleashed",
+            ChordId::MaxLlm => "Yüksek",
         }
     }
 

@@ -161,7 +161,7 @@ function messages(language: Locale) {
     profiles: {
       low: text("Düşük", "Low"),
       medium: text("Orta", "Medium"),
-      "max-llm": text("Verimli Yüksek", "Efficient High"),
+      "max-llm": text("Yüksek", "High"),
       max: "Unleashed",
     },
     profile: (name: string) => name + text(" profili", " profile"),
