@@ -219,8 +219,14 @@ This check leaves D3cold and display mode preservation open.
 At 17:55 TRT, the requested KDE suspend did not enter kernel suspend. No
 systemd suspend entry appeared during the attempt, and `systemd-inhibit`
 listed an active T3 Code `sleep` blocker. The same daemon remained active
-in Medium with firmware fan control. Resume and RGB persistence were not
-tested in that attempt.
+in Medium with firmware fan control. After Furkan closed T3 Code and retried,
+the kernel entered `s2idle` at 17:56:52 and resumed at 17:57:05 TRT. Both DRM
+outputs were enabled after resume with AC attached. The same real, writable
+daemon (PID `366035`) responded in Medium. Fans reported firmware `0,0`,
+1529/1473 RPM and CPU/GPU temperatures of 45.5/46 °C. The saved keyboard
+preference survived unchanged (four `#a51d2d` zones, brightness 0, Static,
+timeout off). Physical RGB behavior and custom-curve recovery through
+suspend remain open.
 
 ## Evidence record
 
