@@ -26,7 +26,7 @@ jobs:
           - name: Arch Linux
             image: archlinux:base-devel
             install: >-
-              pacman -Syu --noconfirm --needed git gzip rust python shellcheck tar
+              pacman -Syu --noconfirm --needed git rust npm nodejs python shellcheck
               webkit2gtk-4.1 libayatana-appindicator
           - name: Debian 13
             image: debian:trixie
@@ -35,6 +35,7 @@ jobs:
               build-essential ca-certificates curl git gzip pkg-config python3 shellcheck tar
               libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
             rustup: true
+            node: '24'
           - name: Ubuntu 24.04
             image: ubuntu:24.04
             install: >-
@@ -42,10 +43,11 @@ jobs:
               build-essential ca-certificates curl git gzip pkg-config python3 shellcheck tar
               libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
             rustup: true
+            node: '24'
           - name: Fedora
             image: fedora:latest
             install: >-
-              dnf install -y cargo clippy curl dbus-daemon gcc gcc-c++ git gzip python3 rust ShellCheck tar
+              dnf install -y cargo clippy curl dbus-daemon gcc gcc-c++ git nodejs npm python3 rust ShellCheck
               util-linux libappindicator-gtk3-devel librsvg2-devel 'pkgconfig(webkit2gtk-4.1)'
           # The image and the rolling repository are not always the same snapshot. `dup` aligns them.
           - name: openSUSE Tumbleweed
@@ -53,7 +55,7 @@ jobs:
             install: >-
               zypper --non-interactive dup --no-recommends &&
               zypper --non-interactive install --no-recommends cargo gcc gcc-c++ git gzip
-              python3 rust ShellCheck tar util-linux
+              nodejs-default npm-default python3 rust ShellCheck tar util-linux
               libayatana-appindicator3-devel librsvg-devel 'pkgconfig(webkit2gtk-4.1)'
     defaults:
       run:
@@ -68,8 +70,9 @@ jobs:
           persist-credentials: false
       # The frontend tests import TypeScript directly and require Node 22.18+.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.node
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
       # Permission checks behave differently for root, so test as a regular user.
       - name: Create an unprivileged user
         run: |
@@ -82,10 +85,11 @@ jobs:
           https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy'
       - name: Verify
         run: |
-          runuser -u builder -- env HOME=/home/builder PATH="/home/builder/.cargo/bin:$PATH" bash -ec '
+          runuser -u builder -- env HOME=/home/builder PATH="/home/builder/.cargo/bin:$PATH" \
+            NODE_MAJOR="${{ matrix.node }}" bash -ec '
             rustc --version
             node --version
-            [[ $(node --version) == v24.* ]]
+            [[ -z $NODE_MAJOR || $(node --version) == v"$NODE_MAJOR".* ]]
             npm --version
             npm --prefix apps/powerchord-gui ci
             ./scripts/verify.sh
