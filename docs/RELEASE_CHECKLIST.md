@@ -106,6 +106,8 @@ stop at the first unexpected result. Keep a second terminal available for
   key or explicit mode/curve selection. Verify the supported Acer mode key
   cycles profiles and keeps its EC LEDs in sync. Record unsupported keys
   or models separately.
+  The AN16-41 mode-key cycle and red/purple/yellow LEDs were observed on
+  `a8ffdec` with the updated signed driver. Turbo-specific checks remain open.
 - [ ] **Sensors and GPU sleep.** Compare diagnostics, GUI and CLI telemetry
   with kernel readings and units at idle, under load and after resume.
   Check missing/stale sensors, unknown values and source attribution.

@@ -195,6 +195,33 @@ transitions above. Manual minimum, changing-load curves, CPU-only cooling
 while the dGPU sleeps, watchdog stall, driver unload with a curve active,
 suspend/resume, AC transitions and rollback remain unverified on this setup.
 
+On the same build and driver, at 17:43–17:48 TRT, three separate Acer mode-key
+presses cycled Medium → Verimli Yüksek (`max-llm`, red LED) → Unleashed (`max`,
+purple) → Medium (yellow). The daemon journal confirmed each transition, and
+Furkan observed the LEDs with the GUI closed. Readback was `0,0` at each
+checkpoint and the original Medium profile was restored. The separate turbo
+key was not exercised.
+
+At 17:49–17:50 TRT, with the daemon running, fans in Auto and HDMI attached,
+unplugging AC selected Low (green LED) and reported battery power at 79%.
+Reconnecting AC restored Medium (yellow LED). Both samples reported firmware
+fan control (`0,0`), CPU/GPU temperatures near 44 °C and the same daemon
+remained active. AC transitions with custom fans or a stopped daemon remain
+untested.
+
+At 17:51–17:53 TRT, disconnecting HDMI disabled `HDMI-A-2` while `eDP-1`
+stayed enabled and Furkan confirmed the internal display remained visible.
+The dGPU stayed active in D0 across three spaced sysfs reads, and the daemon
+listed four GPU clients. HDMI reconnected and both DRM outputs were enabled
+again. Medium, AC power and firmware fan control (`0,0`) were retained.
+This check leaves D3cold and display mode preservation open.
+
+At 17:55 TRT, the requested KDE suspend did not enter kernel suspend. No
+systemd suspend entry appeared during the attempt, and `systemd-inhibit`
+listed an active T3 Code `sleep` blocker. The same daemon remained active
+in Medium with firmware fan control. Resume and RGB persistence were not
+tested in that attempt.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).
