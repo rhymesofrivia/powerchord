@@ -1756,6 +1756,13 @@ WMI_gaming_execute_u64(u32 method_id, u64 in, u64 *out)
     {
         if (obj->type == ACPI_TYPE_BUFFER)
         {
+            if (!obj->buffer.pointer &&
+                (obj->buffer.length == sizeof(u32) || obj->buffer.length == sizeof(u64)))
+            {
+                kfree(obj);
+                return AE_ERROR;
+            }
+
             if (obj->buffer.length == sizeof(u32))
                 tmp = *((u32 *)obj->buffer.pointer);
             else if (obj->buffer.length == sizeof(u64))
@@ -4010,6 +4017,13 @@ static acpi_status set_kb_status(int mode, int speed, int brightness,
     {
         if (obj->type == ACPI_TYPE_BUFFER)
         {
+            if (!obj->buffer.pointer &&
+                (obj->buffer.length == sizeof(u32) || obj->buffer.length == sizeof(u64)))
+            {
+                kfree(obj);
+                return AE_ERROR;
+            }
+
             if (obj->buffer.length == sizeof(u32))
                 resp = *((u32 *)obj->buffer.pointer);
             else if (obj->buffer.length == sizeof(u64))
