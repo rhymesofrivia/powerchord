@@ -80,6 +80,9 @@ stop at the first unexpected result. Keep a second terminal available for
   after suspend and AC changes. Restore original settings. Check gating
   on physical read-only and unsupported setups. Acer mode-key LEDs have
   their own evidence and do not establish keyboard backlight behavior.
+  The [AN16-41 spot check](COMPATIBILITY.md#four-zone-rgb-spot-check)
+  covered independent zone changes, four effects, brightness endpoints,
+  timeout and wake on the previous signed module. Full acceptance remains open.
 
 ### Fan control, driver and telemetry
 
@@ -214,6 +217,63 @@ stop at the first unexpected result. Keep a second terminal available for
    Have a second tester build the proposed revision and record artifact
    hashes, toolchain and license contents. Publish support only within the
    accepted scope. Keep the release blocked while advertised P0 checks are open.
+
+### Signed Acer DKMS maintenance on this CachyOS host
+
+Wait for Furkan to confirm a supervised maintenance window. Leave the daemon
+and module running during the read-only preflight.
+
+```bash
+uname -r
+dkms status -m powerchord-acer-wmi
+test -r "/usr/lib/modules/$(uname -r)/build/Makefile"
+modinfo -F filename powerchord_acer_wmi
+modinfo -F signer powerchord_acer_wmi
+modinfo -F srcversion powerchord_acer_wmi
+cat /sys/module/powerchord_acer_wmi/srcversion
+bootctl status --no-pager
+systemctl show powerchordd -p ActiveState -p ExecStopPost
+```
+
+On 2026-12-27, DKMS listed only `0.1.0` installed for `7.4.0-6-cachyos`.
+Header Makefiles were readable for that kernel and `6.18.69-1-cachyos-lts`.
+Secure Boot was enabled. The old module reported signer `DKMS module signing
+key` and matching loaded/on-disk srcversion `DDCBE7861DD452E217DFD44`.
+The installer state listed `acer_wmi` as the stock fallback and had no
+`acer-previous` or `acer-previous.tmp` transaction. Installed DKMS sources
+were unmanaged by pacman. Recheck headers for every registered kernel and
+the signing certificate's trust before the change. The candidate has not
+been signed or loaded on this host in this session.
+
+1. **Preserve a return path.** While supervised, save the exact signed module
+   image from `modinfo`, its checksum and metadata, the current DKMS source
+   tree and registration list, and the blacklist and `/var/lib/powerchord`
+   driver/service records outside the installer transaction directory. Verify
+   the copies. Both source trees use version `0.1.0`, so check `srcversion`
+   and signer as well as DKMS status. Keep signing keys in place.
+2. **Put cooling in firmware control before touching DKMS.** Stop workload
+   and the live daemon in the approved window. Check its shutdown and
+   `ExecStopPost`, then confirm the old module's fan control reports automatic
+   (`0,0` where the dual-fan interface is exposed) and fans respond. If needed,
+   use the firmware-restore command above while the old module is still
+   loaded. Abort before unloading if firmware control cannot be confirmed.
+3. **Use the installer transaction.** Run `sudo ./scripts/install-acer-driver.sh`
+   from the agreed RC. The script trial-builds, records the prior DKMS and
+   service state, installs for previously installed kernels, then switches
+   modules and updates the blacklist. Before starting the daemon, verify the
+   intended module is loaded, its signature was accepted, DKMS is installed
+   for the expected kernels, and the fans remain firmware-controlled.
+4. **Recover with the daemon stopped.** If the installer fails, let its
+   automatic rollback finish and verify the old module, registration and fan
+   state. Preserve `acer-previous` if rollback is incomplete. A successful
+   install deletes its transaction backup. To return to the previous custom
+   module after success, use the separately saved old source through the
+   same installer and verify the signed result against the saved identity.
+   Keep the exact signed image as the recovery copy. If it must be restored
+   manually, reconcile DKMS with the old source and build before restoring
+   the image and running `depmod` for that kernel. `--rollback` instead removes
+   the custom driver and returns to the recorded stock module. Resume the
+   daemon only after verifying the selected driver and safe fan control.
 
 ## P1 — Deferred, non-release-blocking
 

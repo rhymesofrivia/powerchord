@@ -147,8 +147,24 @@ passed all six jobs on that revision.
 | User-observed GUI | TR/EN switching, Turkish selection persisting after GUI restart, and Tab navigation. English relaunch, tray behavior, complete keyboard and screen-reader checks, and upgrade persistence remain open. |
 
 The installed soak passed beyond the original failure window for the active
-dGPU/external-display case. GPU sleep, physical writes, fan recovery and
-acceptance with the updated Acer driver remain separate gates.
+dGPU/external-display case. GPU sleep, fan recovery and acceptance with the
+updated Acer driver remain separate gates.
+
+### Four-zone RGB spot check
+
+On 2026-12-27 at 17:25–17:31 TRT, on the AN16-41, using the installed
+`a8ffdec` GUI and real daemon with the
+previous signed DKMS module (`DDCBE7861DD452E217DFD44`), Furkan observed four
+independently adjustable zones, Static, Breathing, Wave and Off, brightness
+endpoints 0 and 100, the 30-second timeout and wake on keypress. The exact
+physical zone order and channel accuracy were not established.
+
+At 17:31 the daemon reported saved zones `#a51d2d,#c64600,#a51d2d,#a51d2d`,
+brightness 0, Static and timeout on. The installed CLI restored the earlier
+saved preference (all `#f5c211`, brightness 0, Static, timeout off), and a
+snapshot confirmed it. Furkan then said he had already adjusted the lighting
+himself. No further write was made. Physical restoration and persistence
+across GUI/daemon restart, reboot, suspend and AC changes remain unverified.
 
 ## Evidence record
 
