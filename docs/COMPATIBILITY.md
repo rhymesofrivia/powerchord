@@ -248,6 +248,64 @@ live daemon. Against an isolated mock daemon, the same CLI printed exactly
 The stable JSON and command IDs remained `max-llm` and `max`. The packaged
 GUI labels were not visually rechecked during the update.
 
+### Installed 683bdec live RC checks · 2026-12-27
+
+On the AN16-41 (`7.4.0-6-cachyos`, KDE Plasma 6 Wayland, Secure Boot enabled),
+`/usr/bin/powerchord` and `/usr/bin/powerchord-gui` were replaced atomically
+from the `683bdec` release build while preserving the running `powerchordd`
+(PID `366035`), the already byte-identical `.desktop` files, and the signed
+Acer DKMS module (`5CAEB9E2EB03CBFCC552FFC`).
+
+| Binary | SHA-256 |
+| --- | --- |
+| `powerchord` | `07bd33a458d27bb55935f50378859c5f6008f190fae813797300582e9fe2f57a` |
+| `powerchord-gui` | `b8fed8c21e7323d0c67db45fb1877ce3cbe584621e447f673caf713f4b8fc584` |
+
+Read-only CLI checks confirmed `powerchord mode --help` lists primary values
+`low, medium, high, unleashed`, and `powerchord status` reported the active
+Turkish label (`Yüksek`, later `Orta`). Three minor CLI observations were
+recorded: `status` remained Turkish even with `LANG=en_US.UTF-8` and
+`LC_ALL=en_US.UTF-8`, panicked with `Broken pipe` when piped into `head`,
+and printed a pending `60 W` GPU power target while the write-unsupported
+RTX 4060 slept in `D3cold`. Those three issues were subsequently fixed on
+`mia/release-candidate` (TR/EN CLI localization honoring `LC_ALL`/`LC_MESSAGES`/`LANGUAGE`,
+saved GUI locale and `LANG`; graceful `BrokenPipe` exit; and preserving
+`Unsupported` GPU power status during `D3cold`) and covered by unit tests and
+`scripts/verify.sh`.
+
+On the live KDE Plasma 6 Wayland session, `powerchord-gui` claimed
+`co.syndice.powerchord.Desktop` on the session bus and registered its
+StatusNotifierItem tray entry. A second invocation exited `0` with no output
+and spawned no second process; `com.canonical.dbusmenu.GetLayout` exposed
+`Düşük → Orta → Yüksek → Unleashed` with a checkmark on the active profile
+(`Yüksek`). Visual foreground-focus confirmation, English relaunch, and full
+keyboard/screen-reader accessibility checks remain open.
+
+| TRT | Supervised recovery check | Readback and restoration |
+| --- | --- | --- |
+| 19:42:39–19:43:15 | Watchdog stall (`SIGSTOP` on PID `366035` with custom `45,33`, 3857/2894 RPM, 54.0 °C) | At `t+30s` (`19:43:09`), `WatchdogSec=30` terminated the frozen daemon (`status=6/ABRT`, `result=watchdog`). `ExecStopPost` logged firmware handover and `fan_speed=0,0` held across `auto-restart` (`3673/2702` → `3106/2077 RPM`). Restarted at `19:43:12` as PID `503229` (`active/running`, writable, hotkey and D-Bus bridge reattached) and resumed the persisted custom curve (`36,31`, 3194/2725 RPM, 50.1/49.0 °C). |
+| 19:47:45–19:48:09 | Aborted `s2idle` / in-process `fan_guard` stall | User-space freeze timed out after 20.004 s (`Device or resource busy`) on an unrelated GPU client stuck in `nvidia_uvm`. During the pause, `fan_guard` handed fans to firmware (`AUTO FAN MODE`, `CPU=0, GPU=0`); once tasks thawed at `19:48:09`, PID `503229` automatically resumed the custom curve (`36,27` → `30,24`, 2629/2359 RPM). |
+| 19:54:57–19:56:38 | Completed `s2idle` suspend/resume with custom curve (`30,25`) | Kernel entered `s2idle` at `19:54:57` and exited at `19:56:00` (~63 s, `Finished System Suspend`). On wake (`19:55:59`), `fan_guard` handed fans to firmware (`0,0`); within 1 s of `PM: suspend exit` (`19:56:01`), PID `503229` reapplied the custom curve (`32,22` → `28,24`, 2554/2353 RPM, 41.0/41.0 °C). Logs also showed a transient fail-closed session auth timeout and automatic recovery during suspend transition. `powerchord fan auto` restored firmware `0,0` (1923/1725 RPM). |
+
+Read-only dGPU sleep checks used only sysfs, procfs, `/proc/*/fd` symlink
+inspection, and `powerchord status` (no NVML/GPU probe):
+
+- With `HDMI-A-2` disconnected and remaining NVIDIA user clients closed
+  (`Orta` profile, `power/control=auto`, fans `auto`), both `0000:01:00.0`
+  (dGPU) and `0000:01:00.1` (audio) entered `D3cold / suspended`
+  (`Video Memory: Off`). Across five spaced live `powerchord status` polls
+  over ~24 s, `runtime_suspended_time` grew by `24,081 ms`,
+  `runtime_active_time` grew by `0 ms`, maximum CLI latency was `4 ms`, and
+  the CLI reported `D3cold (0.0W Uykuda)`.
+- Launching Discord Phoenix (Sunbird) with the Radeon Vulkan ICD
+  (`radeon_icd.json`) opened only AMD `/dev/dri/renderD128` (zero
+  `/dev/nvidia*` descriptors across the system; `Xwayland` held only
+  `/dev/dri/card2`). After a brief ~26.7 s startup wake (`29012684 ms` →
+  `29039405 ms` active), the dGPU returned to `D3cold / suspended`
+  (`Video Memory: Off`) and remained uninterrupted for ~5 min (`168305 ms` →
+  `472354 ms` suspended, `0 ms` active delta) under live daemon and CLI
+  polling.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).
@@ -265,6 +323,9 @@ Include a redacted reproduction for failures.
 | aeee598 | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 | KDE Plasma Wayland | `BAT1` charge-based Wh (90.61 design / 66.44 full, ~73.3% health) & `scope=Device` headset filter | observed | nothing written |
 | 45c15af | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / updated DKMS | KDE Plasma Wayland | Updated `powerchord-acer-wmi` (`LLVM=1`, 0 warnings, MOK-signed) installed and loaded; hardware mode key (`KEY_PROG4`) cycles `Orta → Verimli Yüksek → Unleashed` with synced EC LEDs (yellow / red / purple) | physical write verified | n/a |
 | 42a125f | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-5 / NVIDIA 620.85.02 | KDE Plasma Wayland | `powerchord gpu-reset-clocks` cleared stale 1125 MHz lock (33.1 W → 98.7 W at 98% load) | physical write verified | yes |
+| 683bdec | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-6 / `powerchord-acer-wmi` `5CAEB9E2EB03CBFCC552FFC` | KDE Plasma 6 Wayland | Single-instance D-Bus GUI (`co.syndice.powerchord.Desktop`, second launch exit `0`, same PID) and tray menu order/checkmark (`Düşük → Orta → Yüksek → Unleashed`) | observed | nothing written |
+| 683bdec | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-6 / `powerchord-acer-wmi` `5CAEB9E2EB03CBFCC552FFC` | KDE Plasma 6 Wayland | Watchdog stall (`SIGSTOP` → `WatchdogSec=30` → `ExecStopPost` `0,0` → restart), in-process `fan_guard` handover during aborted freeze, and completed `s2idle` suspend/resume (~63 s) with custom curve reapplied within 1 s | physical write verified | yes (`0,0`) |
+| 683bdec | Acer Nitro 16 AN16-41 / Ryzen 7 7840HS / RTX 4060 | CachyOS / 7.4.0-6 / NVIDIA 620.85.02 | KDE Plasma 6 Wayland | Sustained `D3cold` under live daemon/CLI polling (`+24,081 ms` suspended, `0 ms` active, max `4 ms` CLI) and ~5 min uninterrupted `D3cold` with Discord Phoenix (Sunbird) on Radeon Vulkan ICD after ~26.7 s startup wake | observed | nothing written |
 
 Omit serial numbers, machine IDs, usernames, absolute personal paths, process
 lists and raw configuration dumps. Review attachments before sharing.

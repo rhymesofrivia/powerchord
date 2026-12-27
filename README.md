@@ -67,7 +67,7 @@ the firmware manages cooling and PowerChord uses available ACPI platform profile
 
 For display refresh sync without a window, run the session agent as your user.
 Add the tray line only if your session skips XDG autostart. The tray needs
-a StatusNotifier host. Choose **PowerChord'u Göster** to open the window.
+a StatusNotifier host. Choose **Show PowerChord** (**PowerChord'u Göster** in Turkish) to open the window.
 
 ```ini
 # Hyprland
@@ -95,12 +95,12 @@ exec powerchord-gui --minimized
 
 | Desktop | CLI mode | GPU target | Panel |
 | --- | --- | --- | ---: |
-| Düşük | `low` | Sleep (D3cold) | 60 Hz |
-| Orta | `medium` | Cool pacing (~62% max clock, ~75 °C) | 165 Hz |
+| Low | `low` | Sleep (D3cold) | 60 Hz |
+| Medium | `medium` | Cool pacing (~62% max clock, ~75 °C) | 165 Hz |
 | High | `high` | Efficient cap (~80% max clock, ≤86 °C) | 165 Hz |
 | Unleashed | `unleashed` | Uncapped (firmware ceiling) | 165 Hz |
 
-On GPUs that support writable power limits, you can set an explicit wattage with `powerchord tgp <W>` (and `default` to clear). On locked mobile VBIOS GPUs, PowerChord shows the active firmware ceiling alongside live wattage and applies the proportional clock/thermal pacing above automatically — never waking a sleeping GPU, and resetting on shutdown. In **Pil & GPU**, you can pick which profile activates automatically for **Gaming** and **Local LLM** workloads. On Acer Nitro v4 laptops, the physical mode key cycles **Medium → High → Unleashed** with synced EC LED colors (`yellow → red → purple`). A panel without the requested rate keeps its current mode. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
+On GPUs that support writable power limits, you can set an explicit wattage with `powerchord tgp <W>` (and `default` to clear). On locked mobile VBIOS GPUs, PowerChord shows the active firmware ceiling alongside live wattage and applies the proportional clock/thermal pacing above automatically — never waking a sleeping GPU, and resetting on shutdown. In **Battery & GPU**, you can pick which profile activates automatically for **Gaming** and **Local LLM** workloads. On Acer Nitro v4 laptops, the physical mode key cycles **Medium → High → Unleashed** with synced EC LED colors (`yellow → red → purple`). A panel without the requested rate keeps its current mode. In **Manual**, the slider sets a floor so the fan can still accelerate as temperatures rise.
 
 ## Going further
 

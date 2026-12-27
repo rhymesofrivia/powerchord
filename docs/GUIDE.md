@@ -38,7 +38,7 @@ XDG_CONFIG_HOME="$demo/config" XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/
 
 Use `sim workload idle` to cool down, `sim hdmi on` to simulate an external monitor, or `sim ac off` to simulate unplugging. The CLI accepts `fan auto`, `fan max` and `fan custom`. The GUI implements **Manuel** by adjusting the lower bound of a custom curve.
 
-The profile name in `powerchord status` follows the saved GUI language (Turkish by default). Use `powerchord mode high` or `powerchord mode unleashed`. The older commands `mode max-llm` and `mode max` still work, and `status --json` retains the same profile IDs.
+`powerchord` CLI output checks `LC_ALL`, `LC_MESSAGES` and `LANGUAGE`, then the saved GUI language (`tray-locale`), then `LANG` (defaulting to Turkish). Use `powerchord mode high` or `powerchord mode unleashed`. The older commands `mode max-llm` and `mode max` still work, and `status --json` retains the same profile IDs.
 
 The desktop launcher reopens the existing PowerChord window if the app is already running in that session. The tray checks the daemon's active profile and disables profile changes while disconnected or read-only.
 

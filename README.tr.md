@@ -27,6 +27,22 @@ cargo build --locked --workspace
 
 Özel bir simülasyon servisi başlatmak ve simülasyonu açıkça etkinleştirmek için [geliştirici kılavuzunu](docs/GUIDE.md#try-a-local-model-workload) izle. Normal masaüstü uygulaması gerçek PowerChord servisine bağlanır ve bağlantı kesilirse otomatik olarak yeniden dener.
 
+## Sistem kurulumu
+
+systemd, D-Bus, util-linux (`runuser`) ve yukarıdaki derleme araçlarının kurulu olduğu bir dağıtımda depo kökünden çalıştır:
+
+```sh
+sudo ./scripts/install.sh
+powerchord status
+powerchord mode medium
+powerchord battery-limit on  # tam şarjı geri açmak için off
+powerchord display status
+```
+
+Kurulum derlemeyi normal kullanıcı hesabıyla yapar (`target/release` içindeki hazır ikilileri kullanmak için `--prebuilt` ekle). Varsa DAMX, power-profiles-daemon, tuned-ppd ve TLP servislerini durdurup maskeler ve PowerChord'u KDE/GNOME güç menüleri için etkinleştirir. Hatalı kurulum önceki durumu geri yükler. Kaldırmak ve önceki güç servislerini geri vermek için `sudo ./scripts/uninstall.sh` çalıştır (yapılandırmayı da silmek için `--purge`).
+
+**Arch/CachyOS** · `packaging/arch` içinden `makepkg -s` ile yerel Git HEAD sürümünü derle ve ana `powerchord` paketini kur. Varsa çakışan servisleri `sudo systemctl mask --now power-profiles-daemon.service damx-daemon.service` ile maskeleyip `sudo systemctl enable --now powerchordd.service` çalıştır. İsteğe bağlı Acer DKMS paketi yalnızca uyumlu Acer cihazlar içindir; ilgili kernel headers paketlerini gerektirir ve `acer_wmi` ile `linuwu_sense` modüllerini kara listeye alır.
+
 ## Ekranlar
 
 | [Özet](docs/media/overview.png) | [Performans & Fan](docs/media/cooling.png) |

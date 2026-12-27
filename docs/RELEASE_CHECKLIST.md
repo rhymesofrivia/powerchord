@@ -57,7 +57,11 @@ stop at the first unexpected result. Keep a second terminal available for
   disabled/error states. Repeat connection and capability states with a
   real daemon. This check requires no device writes.
   Observed on `a8ffdec`: TR/EN switching, Turkish persisting after GUI restart,
-  and Tab navigation. English relaunch, tray and full accessibility remain open.
+  and Tab navigation. Verified on `683bdec`: live D-Bus single-instance GUI
+  (`co.syndice.powerchord.Desktop`, second launch exited `0` on same PID) and
+  tray menu order/checkmark (`Düşük → Orta → Yüksek → Unleashed`). Visual
+  foreground focus, English relaunch, full accessibility and upgrade
+  persistence remain open.
 
 ### Four-zone keyboard lighting
 
@@ -100,9 +104,15 @@ stop at the first unexpected result. Keep a second terminal available for
   and RPM through each transition. The stopped system must stay in
   firmware control. Confirm safe resumption of policy when readings return.
   The [supervised AN16-41 checks](COMPATIBILITY.md#signed-driver-update-and-supervised-fan-checks)
-  verified Max and the existing Medium curve, both returning to Auto. A
-  clean stop and `SIGKILL` restored firmware control before restart. The
-  remaining fan modes, changing load and recovery transitions stay open.
+  verified Max and the existing Medium curve, both returning to Auto, plus
+  clean stop and `SIGKILL` restoring firmware control before restart. The
+  [`683bdec` live checks](COMPATIBILITY.md#installed-683bdec-live-rc-checks--2026-12-27)
+  additionally verified watchdog stall recovery (`SIGSTOP` → `WatchdogSec=30`
+  → `ExecStopPost` `0,0` → restart), in-process `fan_guard` handover during
+  an aborted freeze, and completed `s2idle` suspend/resume with custom curve
+  reapplied and restored to `0,0`. Driver unload with a curve active, AC
+  transitions with custom fans or a stopped daemon, changing load and
+  bad-telemetry fault injection stay open.
 - [ ] **Physical keys.** Validate the advertised turbo/full-speed behavior
   and readback, including retention across AC changes and clearing via the
   key or explicit mode/curve selection. Verify the supported Acer mode key
@@ -116,6 +126,15 @@ stop at the first unexpected result. Keep a second terminal available for
   Verify read-only and live daemon polling keep a sleeping GPU asleep and
   let an idle GPU reach D3cold when blockers are removed. Record polling
   latency and external-display/process blockers.
+  Verified on `683bdec` (AN16-41, `Orta`, fans `auto`, `HDMI-A-2` disconnected):
+  sustained `D3cold` across five spaced live `powerchord status` polls
+  (`+24,081 ms` suspended, `0 ms` active, max `4 ms` CLI latency), and ~5 min
+  uninterrupted `D3cold` with Discord Phoenix (Sunbird) on Radeon Vulkan ICD
+  after a ~26.7 s startup wake. Note the minor CLI gap observed on `683bdec`:
+  `status` displayed a pending `60 W` target while the write-unsupported
+  RTX 4060 slept (subsequently fixed on `mia/release-candidate` to preserve
+  `Unsupported` while sleeping, with unit tests). Under-load,
+  stale-sensor and post-resume sensor comparisons remain open.
 
 ### Power, displays and battery
 
@@ -187,7 +206,7 @@ stop at the first unexpected result. Keep a second terminal available for
 
 | Scope | Evidence available | Release gate still open |
 | --- | --- | --- |
-| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, active-seat and D-Bus reads, 45-minute daemon soak with external display, language and Tab spot checks, signed driver upgrade, Max/custom/Auto and clean-stop/`SIGKILL` fan recovery, basic RGB checks on the previous module | Remaining fan and recovery transitions, RGB acceptance on the updated module, power/display writes, dGPU sleep, session-policy variants, full desktop acceptance |
+| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed (`683bdec`), active-seat and D-Bus reads, 45-minute daemon soak with external display, D-Bus single-instance GUI and tray order/checkmark, language and Tab spot checks, signed driver upgrade, Max/custom/Auto, clean-stop/`SIGKILL`/watchdog/`fan_guard` recovery, custom-curve `s2idle` resume, sustained `D3cold` (including Discord Phoenix/Sunbird on Radeon Vulkan ICD), basic RGB checks on the previous module | Remaining fan modes, changing load, driver unload with curve active and custom-fan AC transitions, RGB acceptance on the updated module, power/display writes, session-policy variants, visual/EN relaunch and full desktop accessibility acceptance |
 | Arch x86_64 packages | CI split packages, main-package lifecycle, license texts, unsigned DKMS build | Booted systemd lifecycle and rollback with optional DKMS, module load/unload, Secure Boot and recovery |
 | Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed x86_64 | CI build/tests and no-init file install/remove | Booted systemd VM lifecycle and rollback on each advertised distro. No disposable VM or container runner was available for this pass. |
 | Other models, desktops and architectures | Only the desktop, vendor or sensor fixtures listed in the evidence record apply | Establish support per feature before advertising it. Writable GPU watts require a separate supported device. |

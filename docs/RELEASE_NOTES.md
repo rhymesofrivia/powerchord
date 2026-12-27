@@ -40,6 +40,8 @@ These notes cover changes since the earlier [handoff](HANDOFF.md). See the
 
 **Desktop and keyboard**
 - The GUI and tray support Turkish and English and remember the selected language.
+- The desktop launcher enforces a single GUI instance via D-Bus (`co.syndice.powerchord.Desktop`), and the tray orders profiles **Low → Medium → High → Unleashed** with a checkmark on the active profile.
+- `powerchord` CLI output localizes Turkish and English (checking `LC_ALL`, `LC_MESSAGES`, and `LANGUAGE`, then the saved GUI language, then `LANG`, defaulting to Turkish), uses `high` and `unleashed` as primary mode names (`max-llm`/`max` stay as aliases), and exits cleanly on downstream broken pipes.
 - The desktop app reconnects automatically when the real daemon is unavailable. Controls are locked and previous readings are marked stale. A change without a daemon reply is shown as unconfirmed and is never retried automatically. [Simulation is a developer opt-in](GUIDE.md#try-a-local-model-workload).
 - Four-zone controls follow the daemon's per-zone, effects and timeout capabilities. If RGB is accepted and the timeout step fails, the app reports that partial outcome and keeps the previous saved preference.
 
@@ -55,10 +57,7 @@ These notes cover changes since the earlier [handoff](HANDOFF.md). See the
 
 ## Known limits
 
-- Earlier physical results are scoped to the model, driver and commit in the
-  [evidence record](COMPATIBILITY.md#evidence-record). Candidate fan recovery
-  and four-zone lighting writes still need physical acceptance. The packaged
-  GUI and tray still need the desktop accessibility and upgrade checks.
+- On the AN16-41, physical checks have passed for Max/custom/Auto fan transitions, clean-stop/`SIGKILL`/watchdog/`fan_guard` recovery, custom-curve `s2idle` resume, sustained `D3cold` under live polling (including Discord Phoenix/Sunbird on Radeon Vulkan ICD), the mode-key LED cycle, and basic RGB spot checks (see the [evidence record](COMPATIBILITY.md#evidence-record)). Full updated-driver RGB acceptance/persistence, remaining fan modes/AC custom-fan transitions/driver unload, desktop accessibility/upgrade checks, writable GPU watts on a separate supported device, and booted distro VM lifecycles remain open.
 - The AN16-41 RTX 4060 mobile VBIOS has refused explicit watt-limit writes. An
   external monitor or active client can keep the discrete GPU awake. The Acer
   keyboard color preview shows settings because the driver exposes no
