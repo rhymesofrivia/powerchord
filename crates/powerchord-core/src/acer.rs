@@ -58,8 +58,11 @@ pub trait VendorExtension: Send {
     fn set_boot_sound(&mut self, _: bool, _: bool) -> Result<(), CoreError> {
         Err(unsupported())
     }
+    fn has_keyboard_timeout(&self) -> bool {
+        false
+    }
     fn set_keyboard(&mut self, _: &KeyboardConfig, _: bool) -> Result<(), CoreError> {
-        Err(unsupported())
+        Err(unsupported_keyboard())
     }
     /// Whether the last accepted write of a control (see `control_id`) could not be confirmed.
     fn is_unverified(&self, _control: &str) -> bool {
@@ -69,6 +72,10 @@ pub trait VendorExtension: Send {
 
 pub(crate) fn unsupported() -> CoreError {
     CoreError::InvalidParameter("bu cihaz bu denetimi desteklemiyor".to_string())
+}
+
+pub(crate) fn unsupported_keyboard() -> CoreError {
+    CoreError::Unsupported("bu cihaz klavye RGB denetimini desteklemiyor".into())
 }
 
 /// Charge limiting through standard kernel interfaces, for machines without a vendor provider.
@@ -233,17 +240,12 @@ impl AcerNitroExtension {
 
     fn rgb_file(&self, name: &str) -> Option<PathBuf> {
         let path = self.rgb_dir.as_ref()?.join(name);
-        is_writable_attr(&path).then_some(path)
+        (path.is_file() && is_writable_attr(&path)).then_some(path)
     }
 
-    fn write_sysfs(path: &Path, value: &str, read_only: bool) -> Result<(), CoreError> {
-        if read_only {
-            return Err(CoreError::InvalidParameter(
-                "Salt-okunur mod aktif: Acer WMI sysfs yazımı engellendi".to_string(),
-            ));
-        }
-        fs::write(path, value)?;
-        Ok(())
+    fn keyboard_timeout_file(&self) -> Option<PathBuf> {
+        self.sense_file("backlight_timeout")
+            .filter(|path| path.is_file() && is_writable_attr(path))
     }
 
     fn write_fan_pair(&mut self, pair: (u8, u8)) -> Result<(), CoreError> {
@@ -308,6 +310,8 @@ impl VendorExtension for AcerNitroExtension {
         if self.rgb_file("per_zone_mode").is_some() {
             caps.has_four_zone_rgb = true;
         }
+        caps.has_keyboard_effects |= self.rgb_file("four_zone_mode").is_some();
+        caps.has_keyboard_timeout |= self.has_keyboard_timeout();
     }
 
     fn charge_limit_info(&self) -> Option<ChargeLimitInfo> {
@@ -342,10 +346,14 @@ impl VendorExtension for AcerNitroExtension {
             }
         }
 
-        if let Some(p) = self.sense_file("backlight_timeout") {
-            if let Some(val) = read_trimmed(&p) {
-                config.keyboard.timeout_30s = val == "1";
-            }
+        match self
+            .sense_file("backlight_timeout")
+            .and_then(|p| read_trimmed(&p))
+            .as_deref()
+        {
+            Some("1") => config.keyboard.timeout_30s = true,
+            Some("0") => config.keyboard.timeout_30s = false,
+            _ => {}
         }
     }
 
@@ -416,6 +424,10 @@ impl VendorExtension for AcerNitroExtension {
         self.write_toggle(control_id::BOOT_SOUND, "boot_animation_sound", value, read_only)
     }
 
+    fn has_keyboard_timeout(&self) -> bool {
+        self.keyboard_timeout_file().is_some()
+    }
+
     fn set_keyboard(
         &mut self,
         keyboard: &KeyboardConfig,
@@ -425,7 +437,12 @@ impl VendorExtension for AcerNitroExtension {
             RgbEffect::Static | RgbEffect::Off => "per_zone_mode",
             RgbEffect::Breathing | RgbEffect::Wave => "four_zone_mode",
         };
-        let path = self.rgb_file(file).ok_or_else(unsupported)?;
+        keyboard
+            .validate_colors()
+            .map_err(CoreError::InvalidParameter)?;
+        let path = self.rgb_file(file).ok_or_else(|| {
+            CoreError::Unsupported(format!("klavye efekti desteklenmiyor: {file}"))
+        })?;
         if read_only {
             return Ok(());
         }
@@ -445,12 +462,15 @@ impl VendorExtension for AcerNitroExtension {
             // Kernel requires mode=3, direction!=0, and RGB=0,0,0.
             RgbEffect::Wave => format!("3,5,{brightness},1,0,0,0"),
         };
-        Self::write_sysfs(&path, &payload, false)?;
-        if self.sense_file("backlight_timeout").is_some() {
+        let timeout_path = self.keyboard_timeout_file();
+        sysfs_write(&path, &payload)?;
+        if let Some(path) = timeout_path {
             let timeout = if keyboard.timeout_30s { "1" } else { "0" };
-            self.write_toggle(control_id::KEYBOARD, "backlight_timeout", timeout, false)?;
+            if read_trimmed(&path).as_deref() != Some(timeout) {
+                self.write_toggle(control_id::KEYBOARD, "backlight_timeout", timeout, false)?;
+            }
         }
-        // The colours have no readback, whatever the timeout reported.
+        // We don't confirm the RGB payload against firmware, even when the timeout is confirmed.
         self.unverified.insert(control_id::KEYBOARD);
         Ok(())
     }
@@ -547,6 +567,8 @@ mod tests {
             has_custom_fan_curve: false,
             has_battery_charge_limit: false,
             has_four_zone_rgb: false,
+            has_keyboard_effects: false,
+            has_keyboard_timeout: false,
             has_usb_off_charging: false,
             has_lcd_overdrive: false,
             has_boot_sound: false,
@@ -557,6 +579,8 @@ mod tests {
         assert!(caps.has_custom_fan_curve);
         assert!(caps.has_battery_charge_limit);
         assert!(caps.has_four_zone_rgb);
+        assert!(caps.has_keyboard_effects);
+        assert!(caps.has_keyboard_timeout);
         assert!(caps.has_usb_off_charging);
         assert!(caps.has_lcd_overdrive);
         assert!(caps.has_boot_sound);
@@ -648,14 +672,15 @@ mod tests {
         let (base, sysfs) = make_fake_acer_sysfs("proto");
         let sense = sysfs.join("devices/platform/acer-wmi/nitro_sense");
         let rgb = sysfs.join("devices/platform/acer-wmi/four_zoned_kb");
+        fs::write(sense.join("backlight_timeout"), "0").unwrap();
         let mut ext = AcerNitroExtension::probe(&sysfs).unwrap();
 
         let kb_static = KeyboardConfig {
             zones: [
-                "#38BDF8".into(),
-                "#38bdf8".into(),
-                "#60a5fa".into(),
-                "#38bdf8".into(),
+                "#FF0000".into(),
+                "00ff00".into(),
+                "#0000ff".into(),
+                "fedcba".into(),
             ],
             brightness: 65,
             effect: RgbEffect::Static,
@@ -664,7 +689,7 @@ mod tests {
         ext.set_keyboard(&kb_static, false).unwrap();
         assert_eq!(
             fs::read_to_string(rgb.join("per_zone_mode")).unwrap(),
-            "38bdf8,38bdf8,60a5fa,38bdf8,65"
+            "ff0000,00ff00,0000ff,fedcba,65"
         );
         assert_eq!(
             fs::read_to_string(sense.join("backlight_timeout")).unwrap(),

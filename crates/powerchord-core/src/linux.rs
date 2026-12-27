@@ -3,7 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::acer::{unsupported, AcerNitroExtension, GenericLaptopExtension, VendorExtension};
+use crate::acer::{
+    unsupported, unsupported_keyboard, AcerNitroExtension, GenericLaptopExtension, VendorExtension,
+};
 use crate::automation::{ActiveRules, Rule};
 use crate::backend::{CoreError, HardwareBackend};
 use crate::chord::{ChordId, ChordProfile, DgpuPolicy, FanMode};
@@ -1113,6 +1115,8 @@ fn discover_hardware(sysfs_root: &Path, proc_root: &Path) -> DiscoveredHardware 
             has_custom_fan_curve: false,
             has_battery_charge_limit: false,
             has_four_zone_rgb: false,
+            has_keyboard_effects: false,
+            has_keyboard_timeout: false,
             has_usb_off_charging: false,
             has_lcd_overdrive: false,
             has_boot_sound: false,
@@ -1358,11 +1362,22 @@ impl HardwareBackend for LinuxStandardBackend {
 
     fn set_keyboard(&mut self, keyboard: KeyboardConfig) -> Result<(), CoreError> {
         self.ensure_running()?;
-        let mut kb = keyboard;
-        kb.brightness = kb.brightness.min(100);
-        let ext = self.vendor.as_mut().ok_or_else(unsupported)?;
-        let result = ext.set_keyboard(&kb, self.read_only);
-        self.record_vendor_control(control_id::KEYBOARD, &setting_name(&kb.effect), &result);
+        let kb = keyboard.validated()?;
+        let effect = setting_name(&kb.effect);
+        let result = match self.vendor.as_mut() {
+            _ if self.read_only => Err(CoreError::ReadOnly("klavye ayarları yazılmadı".into())),
+            None => Err(unsupported_keyboard()),
+            Some(ext)
+                if kb.timeout_30s != self.config.keyboard.timeout_30s
+                    && !ext.has_keyboard_timeout() =>
+            {
+                Err(CoreError::Unsupported(
+                    "klavye zaman aşımı denetimi desteklenmiyor".into(),
+                ))
+            }
+            Some(ext) => ext.set_keyboard(&kb, false),
+        };
+        self.record_vendor_control(control_id::KEYBOARD, &effect, &result);
         result?;
         self.config.keyboard = kb;
         self.persist_config();

@@ -1066,6 +1066,177 @@ fn every_vendor_control_reports_whether_it_was_confirmed() {
 }
 
 #[test]
+fn keyboard_preferences_reload_and_read_only_requests_leave_them_alone() {
+    let t = TempTree::new("keyboard-persist");
+    let acer = t.sys.join("devices/platform/acer-wmi");
+    let rgb = acer.join("four_zoned_kb/per_zone_mode");
+    let timeout = acer.join("nitro_sense/backlight_timeout");
+    write_file(&rgb, "");
+    write_file(&timeout, "1");
+    let path = t.base.join("config.toml");
+    let mut b = backend(&t, &FakeDriver::default(), Some(path.clone()), false);
+    let mut keyboard = KeyboardConfig {
+        zones: [
+            "FE0123".into(),
+            "#0000FF".into(),
+            "#010203".into(),
+            "#FFFFFF".into(),
+        ],
+        brightness: 255,
+        timeout_30s: false,
+        ..KeyboardConfig::default()
+    };
+    b.set_keyboard(keyboard.clone()).unwrap();
+    assert_eq!(
+        fault::writes("per_zone_mode"),
+        ["fe0123,0000ff,010203,ffffff,100"]
+    );
+    assert_eq!(fault::writes("backlight_timeout"), ["0"]);
+    assert_eq!(
+        control(&b, control_id::KEYBOARD).status,
+        ControlStatus::Unverified
+    );
+    let saved = PowerChordConfig::load_from_path(&path).unwrap().keyboard;
+    assert_eq!(saved.zones, ["#fe0123", "#0000ff", "#010203", "#ffffff"]);
+    assert_eq!(saved.brightness, 100);
+    assert!(!saved.timeout_30s);
+    assert_eq!(b.snapshot().config.keyboard, saved);
+    drop(b);
+
+    fault::clear();
+    let persisted = fs::read(&path).unwrap();
+    let mut b = backend(&t, &FakeDriver::default(), Some(path.clone()), true);
+    assert_eq!(b.snapshot().config.keyboard, saved);
+    keyboard.brightness = 50;
+    keyboard.timeout_30s = true;
+    assert!(matches!(
+        b.set_keyboard(keyboard),
+        Err(CoreError::ReadOnly(_))
+    ));
+    assert_eq!(
+        control(&b, control_id::KEYBOARD).status,
+        ControlStatus::ReadOnly
+    );
+    assert_eq!(fault::write_count(), 0);
+    assert_eq!(fs::read(&path).unwrap(), persisted);
+    assert_eq!(b.snapshot().config.keyboard, saved);
+}
+
+#[test]
+fn missing_or_read_only_keyboard_attributes_are_reported_independently() {
+    use crate::config::RgbEffect;
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = TempTree::new("keyboard-caps");
+    let acer = t.sys.join("devices/platform/acer-wmi");
+    let rgb = acer.join("four_zoned_kb/per_zone_mode");
+    let timeout = acer.join("predator_sense/backlight_timeout");
+    write_file(&rgb, "");
+    write_file(&timeout, "-1");
+    fs::set_permissions(&timeout, fs::Permissions::from_mode(0o444)).unwrap();
+    let mut b = backend(&t, &FakeDriver::default(), None, false);
+    assert!(b.capabilities().has_four_zone_rgb);
+    assert!(!b.capabilities().has_keyboard_effects);
+    assert!(!b.capabilities().has_keyboard_timeout);
+    let mut keyboard = b.snapshot().config.keyboard;
+    assert!(
+        keyboard.timeout_30s,
+        "an unknown firmware value should keep the default"
+    );
+
+    keyboard.effect = RgbEffect::Wave;
+    assert!(matches!(
+        b.set_keyboard(keyboard.clone()),
+        Err(CoreError::Unsupported(_))
+    ));
+    assert_eq!(
+        control(&b, control_id::KEYBOARD).status,
+        ControlStatus::Unsupported
+    );
+    keyboard.effect = RgbEffect::Static;
+    keyboard.timeout_30s = false;
+    assert!(matches!(
+        b.set_keyboard(keyboard.clone()),
+        Err(CoreError::Unsupported(_))
+    ));
+    assert!(fault::writes("per_zone_mode").is_empty());
+
+    keyboard.timeout_30s = true;
+    keyboard.brightness = 0;
+    b.set_keyboard(keyboard).unwrap();
+    assert_eq!(
+        fault::writes("per_zone_mode"),
+        ["38bdf8,38bdf8,60a5fa,38bdf8,0"]
+    );
+    assert!(fault::writes("backlight_timeout").is_empty());
+}
+
+#[test]
+fn keyboard_write_failures_keep_saved_preferences_and_allow_retry() {
+    let t = TempTree::new("keyboard-failure");
+    let acer = t.sys.join("devices/platform/acer-wmi");
+    let rgb = acer.join("four_zoned_kb/per_zone_mode");
+    let timeout = acer.join("nitro_sense/backlight_timeout");
+    write_file(&rgb, "");
+    write_file(&timeout, "1");
+    let path = t.base.join("config.toml");
+    let mut b = backend(&t, &FakeDriver::default(), Some(path.clone()), false);
+    let original = b.snapshot().config.keyboard;
+    let keyboard = KeyboardConfig {
+        brightness: 45,
+        timeout_30s: false,
+        ..original.clone()
+    };
+
+    fault::inject(&rgb, fault::Fault::Errno(libc::EACCES));
+    assert!(matches!(
+        b.set_keyboard(keyboard.clone()),
+        Err(CoreError::Io(err)) if err.kind() == std::io::ErrorKind::PermissionDenied
+    ));
+    assert_eq!(
+        control(&b, control_id::KEYBOARD).status,
+        ControlStatus::Failed
+    );
+    assert!(fault::writes("backlight_timeout").is_empty());
+    assert!(!path.exists());
+
+    fault::clear();
+    let disappearing = rgb.clone();
+    fault::inject(
+        &rgb,
+        fault::Fault::Also(std::rc::Rc::new(move || {
+            fs::remove_file(&disappearing).unwrap();
+        })),
+    );
+    assert!(matches!(
+        b.set_keyboard(keyboard.clone()),
+        Err(CoreError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound
+    ));
+    assert!(
+        !rgb.exists(),
+        "a failed write must not recreate the attribute"
+    );
+    write_file(&rgb, "");
+
+    fault::clear();
+    fault::inject(&timeout, fault::Fault::Ignore);
+    assert!(b.set_keyboard(keyboard.clone()).is_err());
+    assert_eq!(
+        control(&b, control_id::KEYBOARD).status,
+        ControlStatus::Failed
+    );
+    assert_eq!(b.snapshot().config.keyboard, original);
+    assert!(!path.exists());
+
+    fault::clear();
+    b.set_keyboard(keyboard.clone()).unwrap();
+    assert_eq!(
+        PowerChordConfig::load_from_path(&path).unwrap().keyboard,
+        keyboard
+    );
+}
+
+#[test]
 fn an_idle_gpu_is_left_alone_when_nothing_can_be_written_anyway() {
     // Read-only, and a driver that refuses every limit: neither may defeat the pauses.
     for read_only in [true, false] {

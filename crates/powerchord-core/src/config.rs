@@ -3,8 +3,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::CoreError;
 use crate::chord::{ChordId, ChordProfile};
-use crate::config_store::ConfigRuntime;
+use crate::config_store::{is_rgb_hex, ConfigRuntime};
 use crate::display::DisplayConfig;
 use crate::process::effective_uid;
 
@@ -25,6 +26,33 @@ pub struct KeyboardConfig {
     pub brightness: u8,
     pub effect: RgbEffect,
     pub timeout_30s: bool,
+}
+
+impl KeyboardConfig {
+    pub fn validate_colors(&self) -> Result<(), String> {
+        for (index, zone) in self.zones.iter().enumerate() {
+            if !is_rgb_hex(zone) {
+                return Err(format!(
+                    "klavye bölgesi {} için renk #rrggbb biçiminde olmalı",
+                    index + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validated(mut self) -> Result<Self, CoreError> {
+        self.validate_colors()
+            .map_err(CoreError::InvalidParameter)?;
+        for zone in &mut self.zones {
+            zone.make_ascii_lowercase();
+            if !zone.starts_with('#') {
+                zone.insert(0, '#');
+            }
+        }
+        self.brightness = self.brightness.min(100);
+        Ok(self)
+    }
 }
 
 impl Default for KeyboardConfig {

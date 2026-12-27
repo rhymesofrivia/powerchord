@@ -374,7 +374,8 @@ impl LinuxStandardBackend {
             control_id::LCD_OVERDRIVE => ("panel", caps.has_lcd_overdrive),
             control_id::USB_OFF_CHARGING => ("usb", caps.has_usb_off_charging),
             control_id::BOOT_SOUND => ("firmware", caps.has_boot_sound),
-            _ => ("keyboard", caps.has_four_zone_rgb),
+            control_id::KEYBOARD => ("keyboard", true),
+            _ => return,
         };
         if !supported {
             return;
@@ -384,6 +385,12 @@ impl LinuxStandardBackend {
         state.selected = state.requested.clone();
         let unverified = self.vendor.as_ref().is_some_and(|v| v.is_unverified(id));
         let state = match result {
+            Err(CoreError::Unsupported(reason)) => {
+                state.finish(ControlStatus::Unsupported, Some(reason.clone()))
+            }
+            Err(CoreError::ReadOnly(reason)) => {
+                state.finish(ControlStatus::ReadOnly, Some(reason.clone()))
+            }
             Err(err) => state.finish(ControlStatus::Failed, Some(err.to_string())),
             Ok(()) if self.read_only => {
                 let why = "salt-okunur mod: yazılmadı".to_string();
