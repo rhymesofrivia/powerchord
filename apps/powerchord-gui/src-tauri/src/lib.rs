@@ -318,12 +318,12 @@ const TRAY_LABELS: [(&str, &str, &str); 6] = [
         ChordId::Medium.display_name_tr(),
         ChordId::Medium.display_name_en(),
     ),
-    ("mode_max", ChordId::Max.display_name_tr(), ChordId::Max.display_name_en()),
     (
         "mode_max_llm",
         ChordId::MaxLlm.display_name_tr(),
         ChordId::MaxLlm.display_name_en(),
     ),
+    ("mode_max", ChordId::Max.display_name_tr(), ChordId::Max.display_name_en()),
     ("show", "PowerChord'u Göster", "Show PowerChord"),
     ("quit", "Çıkış", "Quit"),
 ];
