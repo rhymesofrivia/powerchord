@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use powerchord_core::{
-    control_id, normalize_hex6, ChargeLimitKind, ChordId, ControlStatus, ControlValue,
+    control_id, is_rgb_hex, normalize_hex6, ChargeLimitKind, ChordId, ControlStatus, ControlValue,
     DgpuPowerState, FanMode, KeyboardConfig, MockWorkload,
     RgbEffect, SystemSnapshot,
 };
@@ -65,12 +65,15 @@ enum Command {
     /// Control 4-zone keyboard RGB lighting.
     Rgb {
         effect: RgbEffectArg,
-        /// Hex RGB color (e.g. `38bdf8` or `#38bdf8`).
-        #[arg(long, default_value = "38bdf8")]
+        /// Hex RGB color for every zone (e.g. `38bdf8` or `#38bdf8`).
+        #[arg(long, default_value = "38bdf8", value_parser = parse_rgb_color)]
         color: String,
         /// Backlight brightness percentage (0..100).
         #[arg(long, default_value_t = 65)]
         brightness: u8,
+        /// Turn the 30-second keyboard backlight timeout on or off.
+        #[arg(long, value_enum, default_value = "on")]
+        timeout: OnOff,
     },
     /// Enable or disable LCD Overdrive.
     Overdrive { state: OnOff },
@@ -201,6 +204,14 @@ fn parse_gpu_watts(raw: &str) -> Result<u16, String> {
             Ok(watts) if watts > 0 => Ok(watts),
             _ => Err("expected a whole number of watts or `default`".to_string()),
         },
+    }
+}
+
+fn parse_rgb_color(raw: &str) -> Result<String, String> {
+    if is_rgb_hex(raw) {
+        Ok(format!("#{}", normalize_hex6(raw)))
+    } else {
+        Err("expected six RGB hex digits with an optional leading #".to_string())
     }
 }
 
@@ -421,13 +432,13 @@ fn main() -> ExitCode {
             effect,
             color,
             brightness,
+            timeout,
         } => {
-            let hex = format!("#{}", normalize_hex6(&color));
             let keyboard = KeyboardConfig {
-                zones: [hex.clone(), hex.clone(), hex.clone(), hex],
+                zones: std::array::from_fn(|_| color.clone()),
                 brightness: brightness.min(100),
                 effect: effect.into(),
-                timeout_30s: true,
+                timeout_30s: timeout.as_bool(),
             };
             (IpcRequest::SetKeyboard { keyboard }, false)
         }
@@ -499,6 +510,31 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
     use powerchord_core::{ControlState, HardwareBackend, MockNitro16Backend};
+
+    #[test]
+    fn rgb_cli_rejects_malformed_hex_before_connecting() {
+        for malformed in ["red", "#123", "##112233", "11223344", "11:22:33", "é12345"] {
+            let result = Cli::try_parse_from(["powerchord", "rgb", "static", "--color", malformed]);
+            assert!(result.is_err(), "{malformed}");
+        }
+        for valid in ["aB123f", "#AB123F"] {
+            let args = [
+                "powerchord",
+                "rgb",
+                "breathing",
+                "--color",
+                valid,
+                "--timeout",
+                "off",
+            ];
+            let cli = Cli::try_parse_from(args).unwrap();
+            let Command::Rgb { color, timeout, .. } = cli.command else {
+                panic!("expected an RGB command");
+            };
+            assert_eq!(color, "#ab123f");
+            assert!(!timeout.as_bool());
+        }
+    }
 
     #[test]
     fn status_does_not_present_a_request_as_active() {

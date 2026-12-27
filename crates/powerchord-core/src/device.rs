@@ -41,7 +41,12 @@ pub struct DeviceCapabilities {
     pub has_independent_fans: bool,
     pub has_custom_fan_curve: bool,
     pub has_battery_charge_limit: bool,
+    /// Writable per-zone interface for static and off modes.
     pub has_four_zone_rgb: bool,
+    #[serde(default)]
+    pub has_keyboard_effects: bool,
+    #[serde(default)]
+    pub has_keyboard_timeout: bool,
     pub has_usb_off_charging: bool,
     pub has_lcd_overdrive: bool,
     pub has_boot_sound: bool,
@@ -59,6 +64,8 @@ impl DeviceCapabilities {
             has_custom_fan_curve: true,
             has_battery_charge_limit: true,
             has_four_zone_rgb: true,
+            has_keyboard_effects: true,
+            has_keyboard_timeout: true,
             has_usb_off_charging: true,
             has_lcd_overdrive: true,
             has_boot_sound: true,

@@ -302,7 +302,7 @@ mod tests {
     use super::*;
     use crate::auth::testing::FakeSessions;
     use powerchord_core::control::ControlState;
-    use powerchord_core::{FanCurve, MockNitro16Backend};
+    use powerchord_core::{FanCurve, KeyboardConfig, MockNitro16Backend, RgbEffect};
     use tokio::task::JoinHandle;
 
     const DAEMON: u32 = 0;
@@ -424,6 +424,43 @@ mod tests {
         assert!(matches!(ask(&daemon, DAEMON, &request).await, IpcResponse::Error { .. }));
         let after = snapshot(ask(&daemon, DAEMON, &IpcRequest::GetSnapshot).await);
         assert_eq!(after.config.profile(ChordId::Max).cpu_fan_curve, FanCurve::default_cpu());
+    }
+
+    #[tokio::test]
+    async fn keyboard_requests_keep_zone_order_and_require_a_valid_local_request() {
+        let daemon = daemon(&FakeSessions::with(&[ALICE]), Limits::default());
+        let mut keyboard = KeyboardConfig {
+            zones: [
+                "112233".into(),
+                "#BB4400".into(),
+                "#22AA11".into(),
+                "445566".into(),
+            ],
+            brightness: 101,
+            effect: RgbEffect::Breathing,
+            timeout_30s: false,
+        };
+        let request = IpcRequest::SetKeyboard {
+            keyboard: keyboard.clone(),
+        };
+        assert!(is_denied(&ask(&daemon, BOB, &request).await));
+        let saved = snapshot(ask(&daemon, ALICE, &request).await)
+            .config
+            .keyboard;
+        assert_eq!(saved.zones, ["#112233", "#bb4400", "#22aa11", "#445566"]);
+        assert_eq!(saved.brightness, 100);
+        assert_eq!(saved.effect, RgbEffect::Breathing);
+        assert!(!saved.timeout_30s);
+
+        keyboard.zones[3] = "red".into();
+        let response = ask(&daemon, ALICE, &IpcRequest::SetKeyboard { keyboard }).await;
+        assert!(matches!(response, IpcResponse::Error { .. }));
+        assert_eq!(
+            snapshot(ask(&daemon, ALICE, &IpcRequest::GetSnapshot).await)
+                .config
+                .keyboard,
+            saved
+        );
     }
 
     #[tokio::test]

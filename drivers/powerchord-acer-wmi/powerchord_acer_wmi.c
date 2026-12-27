@@ -1756,6 +1756,13 @@ WMI_gaming_execute_u64(u32 method_id, u64 in, u64 *out)
     {
         if (obj->type == ACPI_TYPE_BUFFER)
         {
+            if (!obj->buffer.pointer &&
+                (obj->buffer.length == sizeof(u32) || obj->buffer.length == sizeof(u64)))
+            {
+                kfree(obj);
+                return AE_ERROR;
+            }
+
             if (obj->buffer.length == sizeof(u32))
                 tmp = *((u32 *)obj->buffer.pointer);
             else if (obj->buffer.length == sizeof(u64))
@@ -4010,6 +4017,13 @@ static acpi_status set_kb_status(int mode, int speed, int brightness,
     {
         if (obj->type == ACPI_TYPE_BUFFER)
         {
+            if (!obj->buffer.pointer &&
+                (obj->buffer.length == sizeof(u32) || obj->buffer.length == sizeof(u64)))
+            {
+                kfree(obj);
+                return AE_ERROR;
+            }
+
             if (obj->buffer.length == sizeof(u32))
                 resp = *((u32 *)obj->buffer.pointer);
             else if (obj->buffer.length == sizeof(u64))
@@ -4046,22 +4060,19 @@ static acpi_status get_kb_status(struct get_four_zoned_kb_output *out)
 
     obj = output.pointer;
 
-    if (!obj || obj->type != ACPI_TYPE_BUFFER || obj->buffer.length != 16)
+    if (!obj || obj->type != ACPI_TYPE_BUFFER ||
+        obj->buffer.length != sizeof(*out) || !obj->buffer.pointer)
     {
-        pr_err("Unexpected output format getting kb zone status, buffer "
-               "length:%d\n",
-               obj->buffer.length);
-        goto failed;
+        pr_err("Unexpected ACPI output getting keyboard RGB status\n");
+        status = AE_ERROR;
+    }
+    else
+    {
+        memcpy(out, obj->buffer.pointer, sizeof(*out));
     }
 
-    *out = *((struct get_four_zoned_kb_output *)obj->buffer.pointer);
-
     kfree(obj);
-    return AE_OK;
-
-failed:
-    kfree(obj);
-    return AE_ERROR;
+    return status;
 }
 
 /* KB Backlight State  */;

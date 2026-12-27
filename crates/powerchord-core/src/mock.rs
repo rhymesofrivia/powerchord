@@ -694,9 +694,7 @@ impl HardwareBackend for MockNitro16Backend {
 
     fn set_keyboard(&mut self, keyboard: KeyboardConfig) -> Result<(), CoreError> {
         self.ensure_running()?;
-        let mut kb = keyboard;
-        kb.brightness = kb.brightness.min(100);
-        self.config.keyboard = kb;
+        self.config.keyboard = keyboard.validated()?;
         self.persist_config();
         Ok(())
     }

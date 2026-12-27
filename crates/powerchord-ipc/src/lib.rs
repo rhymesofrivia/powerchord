@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use powerchord_core::process::effective_uid;
 use powerchord_core::{
-    is_rgb_hex, AutomationConfig, ChordId, ChordProfile, DisplayReport, FanCurve, FanMode,
-    KeyboardConfig, MockWorkload, SystemSnapshot, ThemeId, UsbOffCharging,
+    AutomationConfig, ChordId, ChordProfile, DisplayReport, FanCurve, FanMode, KeyboardConfig,
+    MockWorkload, SystemSnapshot, ThemeId, UsbOffCharging,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -119,10 +119,7 @@ impl IpcRequest {
                 gpu_curve,
                 ..
             } => cpu_curve.validate().and_then(|()| gpu_curve.validate()),
-            Self::SetKeyboard { keyboard } => match keyboard.zones.iter().find(|z| !is_rgb_hex(z)) {
-                Some(_) => Err("klavye renkleri #rrggbb biçiminde olmalı".to_string()),
-                None => Ok(()),
-            },
+            Self::SetKeyboard { keyboard } => keyboard.validate_colors(),
             _ => Ok(()),
         }
     }

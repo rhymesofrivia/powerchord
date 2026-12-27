@@ -21,6 +21,10 @@ pub enum CoreError {
     TomlDeserialize(#[from] toml::de::Error),
     #[error("invalid parameter: {0}")]
     InvalidParameter(String),
+    #[error("{0}")]
+    Unsupported(String),
+    #[error("Salt-okunur mod: {0}")]
+    ReadOnly(String),
     #[error("process {0} not found")]
     ProcessNotFound(u32),
     #[error("PowerChord kapanıyor; istek uygulanmadı")]
