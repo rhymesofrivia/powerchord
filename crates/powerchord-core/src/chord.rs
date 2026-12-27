@@ -20,10 +20,19 @@ impl ChordId {
 
     pub const fn display_name_tr(self) -> &'static str {
         match self {
-            ChordId::Low => "Düşük / Pil",
-            ChordId::Medium => "Orta / Dengeli",
+            ChordId::Low => "Düşük",
+            ChordId::Medium => "Orta",
             ChordId::Max => "Unleashed",
             ChordId::MaxLlm => "Yüksek",
+        }
+    }
+
+    pub const fn display_name_en(self) -> &'static str {
+        match self {
+            ChordId::Low => "Low",
+            ChordId::Medium => "Medium",
+            ChordId::Max => "Unleashed",
+            ChordId::MaxLlm => "High",
         }
     }
 

@@ -38,6 +38,8 @@ XDG_CONFIG_HOME="$demo/config" XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/
 
 Use `sim workload idle` to cool down, `sim hdmi on` to simulate an external monitor, or `sim ac off` to simulate unplugging. The CLI accepts `fan auto`, `fan max` and `fan custom`. The GUI implements **Manuel** by adjusting the lower bound of a custom curve.
 
+The profile name in `powerchord status` follows the saved GUI language (Turkish by default). Commands and `status --json` use stable IDs such as `max-llm` and `max`.
+
 Quit the GUI from the tray with **Çıkış**. Stop the test daemon in the original shell.
 
 ```bash

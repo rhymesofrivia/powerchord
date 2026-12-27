@@ -294,6 +294,18 @@ fn charge_limit_label(snap: &SystemSnapshot) -> Option<String> {
     Some(format!("{state} · {kind}"))
 }
 
+fn use_english_profile_names() -> bool {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    // The native GUI mirrors its selected language here for tray-only launches.
+    config_dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("co.syndice.powerchord/tray-locale")).ok())
+        .as_deref()
+        == Some("en")
+}
+
 fn print_snapshot(snap: &SystemSnapshot) {
     let t = &snap.telemetry;
     let profile = snap.config.active_profile();
@@ -322,11 +334,11 @@ fn print_snapshot(snap: &SystemSnapshot) {
 
     println!("PowerChord — {} {}", snap.device.vendor, snap.device.model);
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    println!(
-        "  Mod           : {} ({})",
-        snap.active_chord.display_name_tr(),
-        snap.active_chord
-    );
+    if use_english_profile_names() {
+        println!("  Mode          : {}", snap.active_chord.display_name_en());
+    } else {
+        println!("  Mod           : {}", snap.active_chord.display_name_tr());
+    }
     println!(
         "  Backend       : {}{}{}",
         snap.backend_name,

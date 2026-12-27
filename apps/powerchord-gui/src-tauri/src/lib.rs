@@ -312,10 +312,18 @@ fn show_or_create_main_window(app: &AppHandle) {
 
 // Mirror the WebView preference for --tray launches that never start WebKit.
 const TRAY_LABELS: [(&str, &str, &str); 6] = [
-    ("mode_low", "Düşük Mod", "Low Mode"),
-    ("mode_medium", "Orta Mod", "Medium Mode"),
-    ("mode_max", ChordId::Max.display_name_tr(), "Unleashed"),
-    ("mode_max_llm", ChordId::MaxLlm.display_name_tr(), "High"),
+    ("mode_low", ChordId::Low.display_name_tr(), ChordId::Low.display_name_en()),
+    (
+        "mode_medium",
+        ChordId::Medium.display_name_tr(),
+        ChordId::Medium.display_name_en(),
+    ),
+    ("mode_max", ChordId::Max.display_name_tr(), ChordId::Max.display_name_en()),
+    (
+        "mode_max_llm",
+        ChordId::MaxLlm.display_name_tr(),
+        ChordId::MaxLlm.display_name_en(),
+    ),
     ("show", "PowerChord'u Göster", "Show PowerChord"),
     ("quit", "Çıkış", "Quit"),
 ];
