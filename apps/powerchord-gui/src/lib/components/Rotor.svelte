@@ -5,49 +5,62 @@
     size = 56,
   }: { rpm: number; pct: number; size?: number } = $props();
 
-  let wheel: SVGGElement;
+  let rotor: SVGSVGElement;
   let animation: Animation | undefined = $state.raw();
+  let paused = $state(true);
   onMount(() => {
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const spin = wheel.animate(
+    // Rotate the SVG as a layer so the blades can be drawn once and composited.
+    const spin = rotor.animate(
       [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
       { duration: 2200, iterations: Infinity },
     );
+    spin.pause();
     animation = spin;
     let visible = true;
     const viewport = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       sync();
     });
-    viewport.observe(wheel.ownerSVGElement!);
+    viewport.observe(rotor);
     function sync() {
-      if (motion.matches || document.hidden || !visible) spin.pause();
-      else spin.play();
+      paused = motion.matches || document.hidden || !document.hasFocus() || !visible;
     }
     sync();
     document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", sync);
     motion.addEventListener("change", sync);
     return () => {
       viewport.disconnect();
       document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", sync);
       motion.removeEventListener("change", sync);
       spin.cancel();
     };
   });
-  // Slow the visual rotation to avoid aliasing. Rate changes preserve the blade angle.
   $effect(() => {
-    if (animation) animation.playbackRate = Math.max(0, rpm) / 3200;
+    if (!animation) return;
+    if (paused || rpm <= 0) {
+      animation.pause();
+    } else {
+      // Slow the visual rotation to avoid aliasing and preserve the angle as RPM changes.
+      animation.updatePlaybackRate(rpm / 3200);
+      animation.play();
+    }
   });
 </script>
 
 <svg
   class="rotor"
+  bind:this={rotor}
   width={size}
   height={size}
   viewBox="0 0 100 100"
   aria-hidden="true"
 >
-  <g class="wheel" bind:this={wheel} fill="currentColor">
+  <g fill="currentColor">
     {#each Array(7) as _, i}
       <path
         transform={"rotate(" + (i * 360) / 7 + " 50 50)"}
@@ -69,8 +82,6 @@
   .rotor {
     color: var(--tone, var(--accent));
     opacity: 0.92;
-  }
-  .wheel {
-    transform-origin: 50px 50px;
+    transform-origin: center;
   }
 </style>

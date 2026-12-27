@@ -3,10 +3,10 @@ name = "powerchord-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "powerchord-gui"
 
 [lib]
 name = "powerchord_gui_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -21,5 +21,10 @@ powerchord-core.workspace = true
 powerchord-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = [] }
+dirs = "7"
+gtk = "0.19"
+ksni = "0.3.9"
+png = "0.18"
+tokio = { workspace = true, features = ["process"] }
 zbus.workspace = true

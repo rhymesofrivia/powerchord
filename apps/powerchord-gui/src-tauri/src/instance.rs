@@ -1,7 +1,7 @@
 //! One production GUI per desktop session bus. Duplicate launches only request window activation.
 
-use std::sync::mpsc::SyncSender;
 use std::time::Duration;
+use tokio::sync::mpsc::Sender;
 
 use zbus::{connection::Builder, Connection};
 
@@ -10,24 +10,29 @@ const DEV_BUS_NAME: &str = "co.syndice.powerchord.DeveloperDesktop";
 const OBJECT_PATH: &str = "/co/syndice/powerchord/Desktop";
 const INTERFACE: &str = "co.syndice.powerchord.Desktop";
 
-struct Activation(SyncSender<()>);
+struct Activation(Sender<String>);
 
 #[zbus::interface(name = "co.syndice.powerchord.Desktop")]
 impl Activation {
     fn show(&self) {
         // Coalesce requests while GTK starts or is already opening the window.
-        let _ = self.0.try_send(());
+        let _ = self.0.try_send(String::new());
+    }
+
+    fn show_with_token(&self, token: String) {
+        let _ = self.0.try_send(token);
     }
 }
 
 /// Hold the name until the GUI exits. An autostart launch leaves an existing window alone.
 pub(super) async fn register(
-    activation: SyncSender<()>,
+    activation: Sender<String>,
     minimized: bool,
     dev_mock: bool,
+    startup_token: &str,
 ) -> zbus::Result<Option<Connection>> {
     let name = if dev_mock { DEV_BUS_NAME } else { BUS_NAME };
-    register_on(Builder::session, name, activation, minimized).await
+    register_on(Builder::session, name, activation, minimized, startup_token).await
 }
 
 fn is_owner_gone(error: &zbus::Error) -> bool {
@@ -46,8 +51,9 @@ fn is_owner_gone(error: &zbus::Error) -> bool {
 async fn register_on<'a>(
     bus: impl Fn() -> zbus::Result<Builder<'a>>,
     name: &str,
-    activation: SyncSender<()>,
+    activation: Sender<String>,
     minimized: bool,
+    startup_token: &str,
 ) -> zbus::Result<Option<Connection>> {
     for attempt in 0..3 {
         match bus()?
@@ -67,10 +73,30 @@ async fn register_on<'a>(
                     .method_timeout(Duration::from_secs(2))
                     .build()
                     .await?;
-                match connection
-                    .call_method(Some(name), OBJECT_PATH, Some(INTERFACE), "Show", &())
-                    .await
-                {
+                let mut legacy_show = startup_token.is_empty();
+                let mut result = Ok(());
+                if !legacy_show {
+                    result = connection
+                        .call_method(
+                            Some(name),
+                            OBJECT_PATH,
+                            Some(INTERFACE),
+                            "ShowWithToken",
+                            &(startup_token,),
+                        )
+                        .await
+                        .map(|_| ());
+                    // A launcher can be newer than the tray still running after an upgrade.
+                    legacy_show = matches!(&result, Err(zbus::Error::MethodError(name, ..))
+                        if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod");
+                }
+                if legacy_show {
+                    result = connection
+                        .call_method(Some(name), OBJECT_PATH, Some(INTERFACE), "Show", &())
+                        .await
+                        .map(|_| ());
+                }
+                match result {
                     Ok(_) => return Ok(None),
                     Err(error) if is_owner_gone(&error) && attempt < 2 => continue,
                     Err(error) => return Err(error),
@@ -86,7 +112,7 @@ async fn register_on<'a>(
 mod tests {
     use std::io::{BufRead, BufReader};
     use std::process::{Child, Command, Stdio};
-    use std::sync::mpsc;
+    use tokio::sync::mpsc;
 
     use super::*;
 
@@ -129,8 +155,8 @@ mod tests {
         assert!(!is_owner_gone(&zbus::Error::NameTaken));
     }
 
-    #[test]
-    fn duplicate_launch_activates_the_owner_without_claiming_the_name() {
+    #[tokio::test]
+    async fn duplicate_launch_activates_the_owner_without_claiming_the_name() {
         let mut bus = PrivateBus(
             Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address=1"])
@@ -143,37 +169,48 @@ mod tests {
             .read_line(&mut address)
             .unwrap();
         let builder = || Builder::address(address.trim());
-        tauri::async_runtime::block_on(async {
-            let (activate, receiver) = mpsc::sync_channel(1);
-            let owner = register_on(builder, BUS_NAME, activate.clone(), true)
+        let (activate, mut receiver) = mpsc::channel(1);
+        let owner = register_on(builder, BUS_NAME, activate.clone(), true, "")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(register_on(builder, BUS_NAME, activate.clone(), true, "")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(receiver.try_recv().is_err(), "autostart must remain hidden");
+        assert!(register_on(builder, BUS_NAME, activate.clone(), false, "")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(
+            receiver.try_recv().is_ok(),
+            "normal launch activates the owner"
+        );
+        assert!(register_on(
+            builder,
+            BUS_NAME,
+            activate.clone(),
+            false,
+            "activation-token"
+        )
+        .await
+        .unwrap()
+        .is_none());
+        assert_eq!(receiver.try_recv().unwrap(), "activation-token");
+        assert!(
+            register_on(builder, DEV_BUS_NAME, activate.clone(), false, "")
                 .await
                 .unwrap()
-                .unwrap();
-            assert!(register_on(builder, BUS_NAME, activate.clone(), true)
-                .await
-                .unwrap()
-                .is_none());
-            assert!(receiver.try_recv().is_err(), "autostart must remain hidden");
-            assert!(register_on(builder, BUS_NAME, activate.clone(), false)
-                .await
-                .unwrap()
-                .is_none());
-            assert!(
-                receiver.try_recv().is_ok(),
-                "normal launch activates the owner"
-            );
-            assert!(register_on(builder, DEV_BUS_NAME, activate.clone(), false)
-                .await
-                .unwrap()
-                .is_some());
-            owner.close().await.unwrap();
-            let next_owner = register_on(builder, BUS_NAME, activate, false)
-                .await
-                .unwrap();
-            assert!(
-                next_owner.is_some(),
-                "new launch claims the name once the previous owner closes"
-            );
-        });
+                .is_some()
+        );
+        owner.close().await.unwrap();
+        let next_owner = register_on(builder, BUS_NAME, activate, false, "")
+            .await
+            .unwrap();
+        assert!(
+            next_owner.is_some(),
+            "new launch claims the name once the previous owner closes"
+        );
     }
 }

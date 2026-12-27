@@ -10,7 +10,7 @@ powerchord_files() {
   local bin_source=${POWERCHORD_BIN_SOURCE:-target/release}
   local unit_dir=${POWERCHORD_UNIT_DIR-/usr/lib/systemd/system}
   local dbus_dir=${POWERCHORD_DBUS_DIR:-/usr/share/dbus-1/system.d}
-  for binary in powerchordd powerchord powerchord-gui; do
+  for binary in powerchordd powerchord powerchord-gui powerchord-gui-window; do
     "$action" 755 "$bin_source/$binary" "/usr/bin/$binary"
   done
   local icons=apps/powerchord-gui/src-tauri/icons

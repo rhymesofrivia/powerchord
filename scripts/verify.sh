@@ -21,9 +21,14 @@ cargo clippy --locked --workspace -- -D warnings
 cargo build --locked --release --workspace
 
 bin="${CARGO_TARGET_DIR:-target}/release"
-for binary in powerchordd powerchord powerchord-gui; do
+for binary in powerchordd powerchord powerchord-gui powerchord-gui-window; do
   test -x "$bin/$binary"
 done
+tray_libraries=$(ldd "$bin/powerchord-gui")
+if grep -E 'lib(webkit|javascriptcore|EGL)' <<<"$tray_libraries"; then
+  echo "The tray links to WebKit or EGL" >&2
+  exit 1
+fi
 
 tmp=$(mktemp -d)
 cleanup() {

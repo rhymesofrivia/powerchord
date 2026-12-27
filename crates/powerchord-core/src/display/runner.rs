@@ -179,9 +179,15 @@ fn supervise(
 impl CommandRunner for SystemRunner {
     fn run(&self, command: &CommandSpec) -> Result<CommandOutput, String> {
         let program = command.program;
+        // Qt requires UTF-8. Keep locale-independent numbers for all display tools.
+        let locale = if program == "kscreen-doctor" {
+            "C.UTF-8"
+        } else {
+            "C"
+        };
         let mut child = Command::new(program)
             .args(&command.args)
-            .env("LC_ALL", "C")
+            .env("LC_ALL", locale)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

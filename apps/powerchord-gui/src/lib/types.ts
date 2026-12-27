@@ -1,3 +1,9 @@
+export interface TemperatureSample {
+  at: number;
+  cpu: number | null;
+  gpu: number | null;
+}
+
 export type ChordId = "low" | "medium" | "max" | "max-llm";
 export type CpuEpp = "power" | "balance_power" | "balance_performance" | "performance";
 export type PlatformProfile =

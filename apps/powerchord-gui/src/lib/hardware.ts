@@ -1,6 +1,8 @@
 import { dictionaries } from "./i18n.ts";
 import type { ChordProfile, SystemSnapshot, TelemetrySnapshot } from "./types";
 
+export const TEMPERATURE_HISTORY_MS = 60_000;
+
 type Chip = "cpu" | "gpu";
 
 export function temperature(t: TelemetrySnapshot, chip: Chip) {

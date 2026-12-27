@@ -1,8 +1,8 @@
 <script lang="ts">
   import { ui } from "../i18n";
-  import { batteryInfo, cpuReading, fanReading, gpuLimit, panelReading, temperature } from "../hardware";
+  import { batteryInfo, cpuReading, fanReading, gpuLimit, panelReading, temperature, TEMPERATURE_HISTORY_MS } from "../hardware";
   import Rotor from "./Rotor.svelte";
-  import type { SystemSnapshot } from "../types";
+  import type { SystemSnapshot, TemperatureSample } from "../types";
   import { gpuName, power } from "../display";
   import Icon from "./Icon.svelte";
   let {
@@ -11,7 +11,7 @@
     inspect,
   }: {
     snapshot: SystemSnapshot;
-    history: { cpu: number | null; gpu: number | null }[];
+    history: TemperatureSample[];
     inspect: () => void;
   } = $props();
   const t = $derived(snapshot.telemetry),
@@ -57,21 +57,21 @@
     }),
   );
   function trace(key: "cpu" | "gpu") {
-    let path = "",
-      start = true;
-    history.forEach((s, i) => {
-      const value = s[key];
+    let path = "";
+    let previous = -Infinity;
+    const latest = history.at(-1)?.at ?? 0;
+    for (const sample of history) {
+      const value = sample[key];
       if (value === null) {
-        start = true;
-        return;
+        previous = -Infinity;
+        continue;
       }
-      path +=
-        (start ? "M" : "L") +
-        (60 - history.length + i) * 5 +
-        " " +
-        Math.min(60, Math.max(0, 100 - value));
-      start = false;
-    });
+      const x = Math.round(300 * (1 - (latest - sample.at) / TEMPERATURE_HISTORY_MS));
+      const y = Math.min(60, Math.max(0, 100 - value));
+      const command = sample.at - previous > 10_000 ? "M" : "L";
+      path += `${command}${x} ${y}`;
+      previous = sample.at;
+    }
     return path;
   }
 </script>
