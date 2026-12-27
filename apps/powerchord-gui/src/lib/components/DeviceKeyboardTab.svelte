@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import { api } from "../api";
   import { appearances, type Appearance } from "../appearance";
   import type { SettingsProps } from "../display";
@@ -22,10 +23,10 @@
 </script>
 
 <div class="stack">
-  <h1>Klavye & Cihaz</h1>
+  <h1>{$ui.device}</h1>
   {#if c.has_four_zone_rgb}
     <section class="box">
-      <h2>Klavye aydınlatması</h2>
+      <h2>{$ui.lighting}</h2>
       <KeyboardVisualizer
         {kb}
         disabled={locked}
@@ -33,7 +34,7 @@
       />
       <div class="pair">
         <RangeSlider
-          label="Klavye parlaklığı"
+          label={$ui.kbBrightness}
           min={0}
           max={100}
           value={kb.brightness}
@@ -42,13 +43,13 @@
             write(() => api.setKeyboard({ ...kb, brightness }))}
         />
         <div class="between">
-          Efekt<Segments
-            label="Efekt"
+          {$ui.effect}<Segments
+            label={$ui.effect}
             options={{
-              static: "Sabit",
-              breathing: "Nefes",
-              wave: "Dalga",
-              off: "Kapalı",
+              static: $ui.steady,
+              breathing: $ui.breathing,
+              wave: $ui.wave,
+              off: $ui.off,
             }}
             value={kb.effect}
             disabled={locked}
@@ -58,7 +59,7 @@
         </div>
       </div>
       <ToggleSwitch
-        label="30 saniye kullanılmadığında ışığı söndür"
+        label={$ui.timeout}
         disabled={locked}
         checked={kb.timeout_30s}
         onchange={(timeout_30s) =>
@@ -67,23 +68,23 @@
     </section>
   {/if}
   <section class="box">
-    <h2>Donanım ve görünüm</h2>
+    <h2>{$ui.appearance}</h2>
     {#if c.has_usb_off_charging}
       <div class="row">
         <div>
-          Kapalıyken USB şarjı<small>
-            Pil seçilen seviyeye düştüğünde şarjı durdurur.
+          {$ui.usb}<small>
+            {$ui.usbHint}
           </small>
         </div>
         <Segments
-          label="Kapalıyken USB şarjı"
+          label={$ui.usb}
           disabled={locked}
           value={config.usb_off_charging}
           options={{
-            off: "Kapalı",
-            limit10: "%10",
-            limit20: "%20",
-            limit30: "%30",
+            off: $ui.off,
+            limit10: $ui.pct(10),
+            limit20: $ui.pct(20),
+            limit30: $ui.pct(30),
           }}
           onchange={(v) => write(() => api.setUsbOffCharging(v))}
         />
@@ -96,14 +97,14 @@
         onchange={(v) => write(() => api.setLcdOverdrive(v))}
       />{/if}
     {#if c.has_boot_sound}<ToggleSwitch
-        label="Açılış sesi"
+        label={$ui.boot}
         checked={config.boot_sound}
         disabled={locked}
         onchange={(v) => write(() => api.setBootSound(v))}
       />{/if}
     <div class="row">
-      Tema
-      <div class="segments" role="group" aria-label="Tema">
+      {$ui.theme}
+      <div class="segments" role="group" aria-label={$ui.theme}>
         {#each appearances as theme}
           <button
             class="flex"
@@ -111,7 +112,7 @@
             aria-pressed={appearance === theme.id}
             onclick={() => chooseAppearance(theme.id)}
           >
-            <span style:background={theme.swatch}></span>{theme.label}
+            <span style:background={theme.swatch}></span>{$ui.themes[theme.id]}
           </button>
         {/each}
       </div>

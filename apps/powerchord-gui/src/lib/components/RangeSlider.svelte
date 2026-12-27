@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   let {
     value,
     min,
@@ -21,7 +22,7 @@
     onchange: (v: number) => Promise<void>;
   } = $props();
   const suffix = $derived(unit ?? (watts ? " W" : "%"));
-  const fmt = (v: number) => (suffix === "%" ? "%" + v : v + suffix);
+  const fmt = (v: number) => (suffix === "%" ? $ui.pct(v) : v + suffix);
   let draft = $state<number | null>(null);
   let shown = $derived(draft ?? value);
   let pointer: number | null = null,
@@ -60,6 +61,7 @@
   <input
     type="range"
     aria-label={label}
+    aria-valuetext={fmt(shown)}
     {min}
     {max}
     step={step ?? (watts ? 1 : min % 5 === 0 ? 5 : 1)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import type { KeyboardConfig } from "../types";
   let {
     kb,
@@ -9,7 +10,7 @@
     disabled: boolean;
     onchange: (v: KeyboardConfig) => void;
   } = $props();
-  const names = ["Sol / WASD", "Orta sol", "Orta sağ", "Sağ / Numpad"];
+  const names = $derived($ui.zones);
   const rows = [
     "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del Prt Home End PgUp PgDn",
     "é 1 2 3 4 5 6 7 8 9 0 * - Sil:2 Num / × −",
@@ -70,7 +71,7 @@
           font-size="11"
           fill="currentColor"
         >
-          {k.name === "_" ? "" : k.name}
+          {k.name === "_" ? "" : k.name === "Sil" ? $ui.backspace : k.name}
         </text>
       </g>
     {/each}
@@ -80,7 +81,7 @@
       class="zone"
       {disabled}
       style:left={25 * i + "%"}
-      aria-label={name + " rengini değiştir"}
+      aria-label={$ui.changeColor(name)}
       onclick={() => {
         active = i;
         inputs[i].click();
@@ -112,7 +113,7 @@
       onchange({ ...kb, zones: [c, c, c, c] });
     }}
   >
-    Tüm bölgelere uygula
+    {$ui.allZones}
   </button>
 </div>
 

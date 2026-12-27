@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from "../i18n";
   import type { FanCurve, FanPoint } from "../types";
 
   interface Props {
@@ -200,7 +201,7 @@
 <div>
   <div class="between">
     <b>{title}</b><span class="muted">
-      {asleep ? "Uykuda" : currentTemp === null ? "—" : Math.round(currentTemp) + "°C"} · Histerezis
+      {asleep ? $ui.sleep : currentTemp === null ? "—" : Math.round(currentTemp) + "°C"} · {$ui.hysteresis}
       {curve.hysteresis_c}°C
     </span>
   </div>
@@ -212,7 +213,7 @@
     onpointerup={handlePointerUp}
     onpointercancel={cancel}
     role="group"
-    aria-label={`${title} sıcaklık fan hızı eğrisi`}
+    aria-label={$ui.curveLabel(title)}
   >
     {#each speedTicks as sp}
       <line
@@ -228,7 +229,7 @@
         text-anchor="end"
         class="axis-label"
       >
-        {sp}%
+        {$ui.pct(sp)}
       </text>
     {/each}
 
@@ -275,11 +276,11 @@
         role="slider"
         tabindex={disabled ? -1 : 0}
         aria-disabled={disabled}
-        aria-label={`${title} nokta ${i + 1} (${pt.temp_c}°C)`}
+        aria-label={$ui.pointLabel(title, i + 1, pt.temp_c)}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pt.speed_pct}
-        aria-valuetext={`${pt.temp_c}°C için %${pt.speed_pct}`}
+        aria-valuetext={$ui.pointValue(pt.temp_c, pt.speed_pct)}
         onpointerdown={(ev) => handlePointerDown(i, ev)}
         onpointerenter={() => (hover = i)}
         onpointerleave={() => (hover = null)}
@@ -312,7 +313,7 @@
           fill={accentColor}
         />
         <text text-anchor="middle" y="5" fill="var(--ink)" font-size="14">
-          {pt.temp_c}°C · %{pt.speed_pct}
+          {pt.temp_c}°C · {$ui.pct(pt.speed_pct)}
         </text>
       </g>
     {/if}

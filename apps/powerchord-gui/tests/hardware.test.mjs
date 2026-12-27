@@ -1,5 +1,7 @@
 // Run with Node 22.18+ using node --test tests/hardware.test.mjs
 import test from "node:test";
+import { get } from "svelte/store";
+import { dictionaries, readLocale, selectLocale, ui } from "../src/lib/i18n.ts";
 import assert from "node:assert/strict";
 import {
   batteryInfo, cpuReading, fanReading, gpuClockCap, gpuLimit, panelRates, panelReading, temperature,
@@ -101,7 +103,7 @@ test("unsupported mobile GPU formats enforced ceiling cleanly", () => {
   const limit = gpuLimit(s);
   assert.equal(limit.slider, null);
   assert.equal(limit.observed, 130.8);
-  assert.equal(limit.note, "Okunan 130.8 W · Güç sınırı ayarlanamıyor");
+  assert.equal(limit.note, "Okunan 130,8 W · Güç sınırı ayarlanamıyor");
 });
 
 test("opt-in GPU clock cap stays separate from wattage and defaults off", () => {
@@ -118,4 +120,67 @@ test("opt-in GPU clock cap stays separate from wattage and defaults off", () => 
   cap = gpuClockCap(s);
   assert.equal(cap.enabled, true);
   assert.equal(cap.value, 2250);
+});
+
+test("language changes immediately, survives reload and falls back safely", () => {
+  const saved = new Map();
+  globalThis.window = { localStorage: {
+    getItem: key => saved.get(key),
+    setItem: (key, value) => saved.set(key, value),
+  } };
+  try {
+    assert.equal(readLocale(), "tr");
+    assert.equal(get(ui).overview, "Özet");
+    selectLocale("en");
+    assert.equal(get(ui).overview, "Overview");
+    assert.equal(readLocale(), "en");
+    selectLocale("invalid");
+    assert.equal(readLocale(), "en");
+    selectLocale("tr");
+    assert.equal(readLocale(), "tr");
+    saved.set("powerchord.locale", "invalid");
+    assert.equal(readLocale(), "tr");
+    Object.defineProperty(window, "localStorage", { get() { throw Error("blocked"); } });
+    assert.equal(readLocale(), "tr");
+    selectLocale("en");
+    assert.equal(get(ui).device, "Keyboard & Device");
+  } finally {
+    delete globalThis.window;
+    selectLocale("tr");
+  }
+});
+
+test("localize hardware readings without changing measurements or raw diagnostics", () => {
+  const { en, tr } = dictionaries;
+  const s = snapshot();
+  s.telemetry = { battery_pct: 78, battery_power_w: -12.4, on_ac_power: false,
+    estimated_hours_remaining: 3.5, display: { report: { observed: { refresh_mhz: 60025 } } } };
+  s.config.battery_charge_limit_80 = true;
+  s.controls.controls[0].observed = 130770;
+  s.controls.controls[0].reason = "driver: ölçüm 130770";
+  assert.equal(gpuLimit(s, en).note, "Measured 130.8 W · Power limit unavailable");
+  assert.equal(gpuLimit(s, en).observed, gpuLimit(s, tr).observed);
+  assert.equal(gpuLimit(s, en).reason, "driver: ölçüm 130770");
+  assert.equal(panelReading(s.telemetry, en), "60.025 Hz");
+  assert.equal(batteryInfo(s, en).remaining, "12.4 W · ~3.5 h");
+  assert.equal(batteryInfo(s, tr).remaining, "12,4 W · ~3,5 sa");
+  assert.equal(batteryInfo(s, en).pct, "78%");
+  assert.equal(batteryInfo(s, tr).pct, "%78");
+  assert.equal(batteryInfo(s, en).summary, "Battery protection on");
+  s.is_mock = true;
+  assert.equal(batteryInfo(s, en).summary, "80% limit on");
+});
+
+test("profile keys, fan accessibility values and known process descriptions", () => {
+  const { en, tr } = dictionaries;
+  for (const m of [tr, en]) {
+    assert.deepEqual(Object.keys(m.profiles), ["low", "medium", "max-llm", "max"]);
+    assert.equal(m.description("unknown diagnostic"), "unknown diagnostic");
+    assert.equal(m.pct(undefined), "—");
+  }
+  assert.equal(en.pointValue(60, 45), "45% at 60°C");
+  assert.equal(tr.pointValue(60, 45), "60°C için %45");
+  assert.equal(en.description("NVML GPU süreci"), "NVML GPU process");
+  assert.equal(en.appCount(1), "1 app");
+  assert.equal(en.appCount(2), "2 apps");
 });
