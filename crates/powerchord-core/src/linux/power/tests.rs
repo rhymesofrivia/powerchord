@@ -1136,8 +1136,8 @@ fn missing_or_read_only_keyboard_attributes_are_reported_independently() {
     fs::set_permissions(&timeout, fs::Permissions::from_mode(0o444)).unwrap();
     let mut b = backend(&t, &FakeDriver::default(), None, false);
     assert!(b.capabilities().has_four_zone_rgb);
-    assert!(!b.capabilities().has_keyboard_effects);
-    assert!(!b.capabilities().has_keyboard_timeout);
+    assert_eq!(b.capabilities().has_keyboard_effects, Some(false));
+    assert_eq!(b.capabilities().has_keyboard_timeout, Some(false));
     let mut keyboard = b.snapshot().config.keyboard;
     assert!(
         keyboard.timeout_30s,

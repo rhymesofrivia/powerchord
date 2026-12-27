@@ -310,8 +310,8 @@ impl VendorExtension for AcerNitroExtension {
         if self.rgb_file("per_zone_mode").is_some() {
             caps.has_four_zone_rgb = true;
         }
-        caps.has_keyboard_effects |= self.rgb_file("four_zone_mode").is_some();
-        caps.has_keyboard_timeout |= self.has_keyboard_timeout();
+        caps.has_keyboard_effects = Some(self.rgb_file("four_zone_mode").is_some());
+        caps.has_keyboard_timeout = Some(self.has_keyboard_timeout());
     }
 
     fn charge_limit_info(&self) -> Option<ChargeLimitInfo> {
@@ -567,8 +567,8 @@ mod tests {
             has_custom_fan_curve: false,
             has_battery_charge_limit: false,
             has_four_zone_rgb: false,
-            has_keyboard_effects: false,
-            has_keyboard_timeout: false,
+            has_keyboard_effects: Some(false),
+            has_keyboard_timeout: Some(false),
             has_usb_off_charging: false,
             has_lcd_overdrive: false,
             has_boot_sound: false,
@@ -579,8 +579,8 @@ mod tests {
         assert!(caps.has_custom_fan_curve);
         assert!(caps.has_battery_charge_limit);
         assert!(caps.has_four_zone_rgb);
-        assert!(caps.has_keyboard_effects);
-        assert!(caps.has_keyboard_timeout);
+        assert_eq!(caps.has_keyboard_effects, Some(true));
+        assert_eq!(caps.has_keyboard_timeout, Some(true));
         assert!(caps.has_usb_off_charging);
         assert!(caps.has_lcd_overdrive);
         assert!(caps.has_boot_sound);

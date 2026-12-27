@@ -335,6 +335,22 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_capabilities_keep_absence_and_explicit_false_distinct() {
+        let mut snapshot = MockNitro16Backend::in_memory().snapshot();
+        snapshot.capabilities.has_keyboard_timeout = Some(false);
+        let mut wire = serde_json::to_value(IpcResponse::Ok {
+            snapshot: Box::new(snapshot),
+        })
+        .unwrap();
+        let caps = wire["snapshot"]["capabilities"].as_object_mut().unwrap();
+        assert_eq!(caps.remove("has_keyboard_effects"), Some(true.into()));
+        assert_eq!(caps.get("has_keyboard_timeout"), Some(&false.into()));
+
+        let response: IpcResponse = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(response).unwrap(), wire);
+    }
+
+    #[test]
     fn only_root_or_the_same_user_may_serve() {
         assert!(trust_server(0, 1000).is_ok());
         assert!(trust_server(1000, 1000).is_ok());
