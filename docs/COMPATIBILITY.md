@@ -63,6 +63,34 @@ three branches on base `f79bd889de07c1745f72ae064bf9cf42035f44e3`.
 Remote CI evidence applies to the baseline above. Candidate desktop, physical
 and release gates remain open in the [release checklist](RELEASE_CHECKLIST.md).
 
+### RC software acceptance · 2026-12-27
+
+The laptop installation of `76f6a555e70fac964c5e9d5fa7b395642f3909da` was
+reported to use the real daemon and match all three release binaries. Its
+existing configuration and installed Acer driver were preserved. This report
+applies to that build and driver.
+
+| Evidence | Result |
+| --- | --- |
+| Local checks on `8e1c643d8582083f18a0cada9d09648766255905` | Verified from a Git archive with local dependency caches on CachyOS x86_64, Rust 1.100.1 and Node 26.15.1. Offline verification passed 438 Rust and 17 frontend tests, Svelte check and build, Clippy, release build, and the release CLI/daemon mock IPC smoke test for profiles and RGB. ShellCheck was unavailable locally. |
+| GUI fixtures | Both locale reloads and localized accessible labels passed. Default-feature native tests rejected mock snapshots and all four simulation commands, and exercised transport loss and reconnect. The launcher and autostart entries passed desktop-file validation. Packaged tray behavior and screen-reader checks remain open. |
+| Rootless staging and lifecycle | `install.sh --prebuilt --destdir` staged the unit, distro unit-directory override and no-init layouts. The staged service definition passed offline verification. Simulated installs, upgrades, interruption recovery, rollback, removal, config retain/purge and power-manager restoration passed, along with separate simulated Acer DKMS rollback. |
+| Arch package layout | Both split archives staged with prebuilt release binaries. Checks covered root archive ownership, the autostart backup entry, the optional DKMS split, both userspace licenses, and the separate Acer driver license. Real package-manager transactions and independent clean package builds remain open. |
+
+The final rootless stage matched all three local release binaries byte for
+byte. The staged GUI rejected `--dev-mock` before opening a window. SHA-256
+checksums for this local build follow.
+
+| Binary | SHA-256 |
+| --- | --- |
+| `powerchord` | `24ac20d8a8d8e79d9c167cd566466b87e773333b374e85c0d080c3ef694b0c4d` |
+| `powerchordd` | `47e7a0894b436b360d0be85dfcb270d34f2ecbf06703217b763ef460576d6205` |
+| `powerchord-gui` | `b834566b7d6bdab74440aa53436f0aa14f6678cc1b6b9dbc18d8c19daa009a5e` |
+
+The driver source is unchanged from the earlier build and stub evidence.
+Physical RGB output, fan recovery, power and display settings, active desktop
+authorization, and the distribution and release provenance gates remain open.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).
