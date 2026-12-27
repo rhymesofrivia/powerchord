@@ -60,8 +60,7 @@ three branches on base `f79bd889de07c1745f72ae064bf9cf42035f44e3`.
 | Driver build and fixtures | The integrated `drivers/` tree matches `4ad1de9` byte for byte. That branch reported unsigned builds for `7.4.0-6-cachyos` and `6.18.69-1-cachyos-lts`, and 13 passing ACPI stub cases. The integration verified source identity. |
 | Read-only observation | Acer Nitro AN16-41 on `7.4.0-6-cachyos` exposed `per_zone_mode`, `four_zone_mode` and `backlight_timeout` in sysfs metadata. Physical RGB application and restoration remain untested. |
 
-Remote CI evidence applies to the baseline above. Candidate desktop, physical
-and release gates remain open in the [release checklist](RELEASE_CHECKLIST.md).
+The baseline predates the candidate checks below.
 
 ### RC software acceptance · 2026-12-27
 
@@ -90,6 +89,30 @@ checksums for this local build follow.
 The driver source is unchanged from the earlier build and stub evidence.
 Physical RGB output, fan recovery, power and display settings, active desktop
 authorization, and the distribution and release provenance gates remain open.
+
+### Installed RC and CI · 2026-12-27
+
+On `d92260ab23066f400520dbdae03e0251fd0d874a`, [CI run 52105791127](https://github.com/rhymesofrivia/powerchord/actions/runs/52105791127)
+passed all six jobs. The five distro jobs passed file install and removal
+without init, including removal of the empty app license directory. The Arch
+package job passed main-package lifecycle checks and DKMS build and removal
+in the container. The run
+has no downloadable Actions artifacts. The application, driver and lockfile
+sources match the archived `8e1c643` build above.
+
+Read-only checks on the installed AN16-41 ran on CachyOS x86_64,
+`7.4.0-6-cachyos`, KDE Plasma Wayland. All three installed binaries matched
+the SHA-256 values above, and the running GUI executable matched the installed
+file. The existing Acer WMI driver was retained at install. The loaded module
+and the on-disk module reported srcversion `DDCBE7861DD452E217DFD44`.
+
+| Observation | Result |
+| --- | --- |
+| Service and permissions | One daemon ran as root and one GUI ran as the desktop user. The installed unit matched the candidate. `NoNewPrivs=1` and `Seccomp=2` were visible on the daemon. The unit reported a 30-second watchdog and `ProtectSystem=strict`. The root-owned runtime/config directories were `0755`, the config file `0644`, and the socket `0666`. |
+| Active session and IPC | The account had an active local Wayland seat. CLI `status` returned `is_mock=false`, `read_only=false` and profile `medium`. Both PowerProfiles bus names belonged to the daemon and returned `balanced`. This covers authorized reads. Writes, holds, redaction and other session states remain open on the installed build. |
+| Telemetry | Snapshot/CLI CPU temperature was 44.75/44.8 °C and fan speeds were 1521/1471 RPM. Nearby kernel readings were 44.75 °C and 1520/1470 RPM. Battery was 80% on AC with 0 mA reported by the kernel. The KDE report and CLI agreed on `eDP-1` at 165.002 Hz. |
+| GPU and RGB capabilities | The dGPU was already runtime-active in D0 before and after the snapshot reads and reported 4.9 W. This sample leaves sleep and wake behavior open. GPU watt control was unavailable; per-zone RGB, effects and timeout were advertised. No RGB requests were sent. |
+| Desktop files | Launcher and autostart entries matched the candidate and passed desktop-file validation. An isolated headless display with a representative tray and accessibility stack was unavailable. Locale, tray, and screen-reader behavior remain open. |
 
 ## Evidence record
 

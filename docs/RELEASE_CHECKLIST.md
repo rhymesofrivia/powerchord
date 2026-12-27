@@ -166,6 +166,49 @@ stop at the first unexpected result. Keep a second terminal available for
   blockers, missing readback, upgrade/rollback steps and any narrowed
   claims. Update screenshots and locale instructions where needed.
 
+## Readiness and support scope
+
+| Scope | Evidence available | Release gate still open |
+| --- | --- | --- |
+| AN16-41 on CachyOS, KDE Wayland | Exact userspace installed, live read-only telemetry, active-seat snapshot and both D-Bus properties observed | Updated-driver fan recovery, RGB and power/display writes, session-policy variants, full desktop acceptance |
+| Arch x86_64 packages | CI split packages, main-package lifecycle, license texts, unsigned DKMS build | Booted systemd lifecycle and rollback with optional DKMS, module load/unload, Secure Boot and recovery |
+| Debian 13, Ubuntu 24.04, Fedora, openSUSE Tumbleweed x86_64 | CI build/tests and no-init file install/remove | Booted systemd VM lifecycle and rollback on each advertised distro. No disposable VM or container runner was available for this pass. |
+| Other models, desktops and architectures | Only the desktop, vendor or sensor fixtures listed in the evidence record apply | Establish support per feature before advertising it. Writable GPU watts require a separate supported device. |
+| Release artifacts | Local archived build checksums and six green CI jobs for `d92260a` | Independent clean rebuild of the proposed release revision, artifact comparison and license check, then final support claims and release notes. The CI run retained no downloadable artifacts. |
+
+## Controlled acceptance runbook
+
+1. **Desktop first.** Reserve a short supervised session with work saved.
+   Record the exact userspace build, module, kernel, AC state and current
+   settings. In the packaged GUI, switch TR → EN → TR, check native tray
+   labels and keyboard focus/screen-reader output, and quit/reopen to check
+   persistence. Return to the original locale. Check upgrade persistence and
+   authorization/session variants in a disposable desktop session or VM.
+2. **Cooling before other writes.** With the updated driver on a controlled
+   machine, record automatic fan state, RPM and temperatures. Exercise the
+   fan modes, independent curves and physical keys from the P0 checklist.
+   While supervised, test the recovery transitions one at a time. Expect both
+   fans to return to firmware control and temperatures to remain controlled.
+   At the first unexpected result, stop load, restore firmware fan control
+   using the recovery path above and verify both fans before continuing.
+3. **Keyboard lighting.** Save the original preference and note visible
+   lighting and timeout. Check one distinct color per zone and one-zone edits,
+   then the four effects, brightness bounds, timeout and wake on input.
+   Verify the visible result separately from the GUI preview. Check persistence
+   through the listed relaunch and power transitions only after cooling recovery
+   passes. Restore the original settings and verify visually.
+4. **Power and display.** Record initial values. Compare idle, load and
+   resume readings, and observe an actual D3cold transition without invoking
+   a GPU probe. On capable devices, change one setting at a time and compare
+   requested and observed state. Restore each setting before the next test.
+   Verify external-display modes are preserved and test watt-limit denial on
+   locked hardware. Use a separate writable device for watt-limit acceptance.
+5. **Disposable hosts and release decision.** Run the real session/SSH,
+   installer/rollback and driver tests on the advertised systems in isolation.
+   Have a second tester build the proposed revision and record artifact
+   hashes, toolchain and license contents. Publish support only within the
+   accepted scope. Keep the release blocked while advertised P0 checks are open.
+
 ## P1 — Deferred, non-release-blocking
 
 - GNOME display-mode switching, native Debian/Ubuntu/Fedora/openSUSE packages,
