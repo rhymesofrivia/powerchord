@@ -881,6 +881,24 @@ impl LinuxStandardBackend {
         }
     }
 
+    /// A connected output can be disabled. Keep the session only while DRM says the selected
+    /// GPU is driving a display, so polling it every tick need not reinitialize NVML.
+    pub(super) fn dgpu_drives_display(&self) -> bool {
+        let Some(gpu) = self.power.selected.as_ref() else {
+            return false;
+        };
+        let Some(card) = gpu.card.as_deref() else {
+            return false;
+        };
+        let drm = self.sysfs_root.join("class/drm");
+        gpu.connectors.iter().any(|connector| {
+            connector.connected
+                && read_trimmed(&drm.join(format!("{card}-{}", connector.name)).join("enabled"))
+                    .as_deref()
+                    == Some("enabled")
+        })
+    }
+
     /// Connected outputs of the selected dGPU: external ones, and a panel routed to it by a mux.
     pub(super) fn connected_dgpu_outputs(&self, internal: bool) -> Vec<String> {
         self.power

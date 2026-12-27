@@ -418,13 +418,17 @@ impl LinuxStandardBackend {
         }
     }
 
-    /// Drops `NvmlClient` so `/dev/nvidiactl` is closed when RTD3 sleep or on-demand is desired.
+    /// Releases NVML when our client could otherwise prevent runtime suspend.
     fn release_nvml_if_idle_policy(&mut self) {
-        if matches!(
-            self.config.active_profile().dgpu_policy,
-            DgpuPolicy::Sleep | DgpuPolicy::OnDemand
-        ) && self.nvml.is_some()
-        {
+        if self.nvml.is_none() {
+            return;
+        }
+        let release = match self.config.active_profile().dgpu_policy {
+            DgpuPolicy::Sleep => true,
+            DgpuPolicy::OnDemand => !self.dgpu_drives_display(),
+            DgpuPolicy::Active => false,
+        };
+        if release {
             self.close_nvml();
         }
     }

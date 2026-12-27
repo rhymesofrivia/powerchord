@@ -11,12 +11,15 @@ use powerchord_ipc::{IpcRequest, IpcResponse};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{watch, Mutex};
-use tokio::time::timeout;
+use tokio::time::{timeout, Instant};
 use tracing::{debug, error, info, warn};
 
 use crate::auth::{required_access, Access, Authorizer};
 
 pub type SharedBackend = Arc<Mutex<Box<dyn HardwareBackend>>>;
+
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+const ACCEPT_EXHAUSTION_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -112,14 +115,29 @@ impl Daemon {
         *logged = current;
     }
 
-    pub async fn serve(self: Arc<Self>, listener: UnixListener) {
+    pub async fn serve(self: Arc<Self>, listener: UnixListener) -> std::io::Result<()> {
+        let mut exhausted_since = None;
         loop {
             match listener.accept().await {
-                Ok((stream, _)) => self.accept(stream),
+                Ok((stream, _)) => {
+                    exhausted_since = None;
+                    self.accept(stream);
+                }
                 Err(err) => {
-                    // Usually descriptor exhaustion. Retrying at once would spin.
-                    error!("accept error: {err}");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    if matches!(err.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) {
+                        if exhausted_since.is_none() {
+                            error!("accept error: {err}");
+                        }
+                        if exhausted_since.get_or_insert_with(Instant::now).elapsed()
+                            >= ACCEPT_EXHAUSTION_GRACE
+                        {
+                            return Err(err);
+                        }
+                    } else {
+                        exhausted_since = None;
+                        error!("accept error: {err}");
+                    }
+                    tokio::time::sleep(ACCEPT_RETRY).await;
                 }
             }
         }

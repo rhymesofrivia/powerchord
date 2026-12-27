@@ -114,6 +114,27 @@ and the on-disk module reported srcversion `DDCBE7861DD452E217DFD44`.
 | GPU and RGB capabilities | The dGPU was already runtime-active in D0 before and after the snapshot reads and reported 4.9 W. This sample leaves sleep and wake behavior open. GPU watt control was unavailable; per-zone RGB, effects and timeout were advertised. No RGB requests were sent. |
 | Desktop files | Launcher and autostart entries matched the candidate and passed desktop-file validation. An isolated headless display with a representative tray and accessibility stack was unavailable. Locale, tray, and screen-reader behavior remain open. |
 
+### P0 · Daemon descriptor exhaustion
+
+The installed `d92260a` daemon on the AN16-41 began reporting `EMFILE` on
+socket accept at 16:13:26 TRT, about 34 minutes after startup. Its descriptor
+limit was 2,048. The process remained active while the socket queue grew and
+the GUI reported offline. The laptop had an enabled HDMI output on the dGPU.
+
+The Linux backend fixture reproduced 2,402 NVML initializations across
+2,400 OnDemand ticks with an enabled dGPU display. The fix reuses NVML while
+DRM reports a connected, enabled output and releases it when the output stops
+driving a display. The suspended-GPU guard still prevents NVML access. A
+separate mock IPC run held the same descriptor count over 2,500 connections.
+Persistent `EMFILE` or `ENFILE` now exits through backend shutdown after a
+brief retry window so systemd can recover the process. An isolated mock with
+a limit of 18 descriptors verified the failure exit and shutdown path.
+
+The exact targets of the exhausted process's descriptors require privileged
+inspection. The live incident remains open until the candidate passes an
+installed soak beyond the original failure window, with the dGPU display
+enabled and descriptor counts and socket responses recorded over time.
+
 ## Evidence record
 
 Copy one row per feature into a [hardware report](../.github/ISSUE_TEMPLATE/hardware.md).

@@ -225,6 +225,38 @@ fn backend(
     )
 }
 
+#[test]
+fn on_demand_gpu_driving_a_display_reuses_nvml_until_the_output_is_disabled() {
+    let (t, pci) = nvidia_tree("e2e-nvml-display-lifetime", "active");
+    let connector = t.sys.join("class/drm/card1-HDMI-A-1");
+    write_file(&connector.join("status"), "connected");
+    write_file(&connector.join("enabled"), "enabled");
+    let driver = FakeDriver::default().with_gpu(&t, GPU, 35, 80, 80);
+    let mut b = backend(&t, &driver, None, false);
+    let initial_loads = driver.0.lock().unwrap().loads;
+
+    for _ in 0..2400 {
+        b.tick();
+    }
+    let (polls, loads, open) = {
+        let driver = driver.0.lock().unwrap();
+        (driver.polls, driver.loads, driver.open)
+    };
+    assert!(polls >= 2400);
+    assert!(loads <= initial_loads + 1, "reinitialized NVML {loads} times");
+    assert_eq!(open, 1);
+
+    write_file(&connector.join("enabled"), "disabled");
+    b.tick();
+    assert_eq!(driver.0.lock().unwrap().open, 0);
+    let loads = driver.0.lock().unwrap().loads;
+    write_file(&pci.join("power/runtime_status"), "suspended");
+    for _ in 0..10 {
+        b.tick();
+    }
+    assert_eq!(driver.0.lock().unwrap().loads, loads);
+}
+
 /// A fan driver that a curve can be written to.
 fn add_fan_interface(t: &TempTree, b: &mut LinuxStandardBackend) {
     write_file(&t.sys.join("devices/platform/acer-wmi/nitro_sense/fan_speed"), "0,0");

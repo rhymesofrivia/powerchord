@@ -303,7 +303,10 @@ async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             error!("control loop stopped unexpectedly: {result:?}");
             exit_code = ExitCode::FAILURE;
         }
-        () = Arc::clone(&daemon).serve(listener) => {}
+        result = Arc::clone(&daemon).serve(listener) => {
+            error!("socket server stopped: {result:?}");
+            exit_code = ExitCode::FAILURE;
+        }
     }
 
     ticker.abort();
