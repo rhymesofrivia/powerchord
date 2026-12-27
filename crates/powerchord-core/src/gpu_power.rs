@@ -301,6 +301,8 @@ pub(crate) struct GpuPowerController {
     limits: Option<NativeLimits>,
     /// The device has a limit interface: bounds were read, or asking failed for another reason.
     seen: bool,
+    /// Last read-only failure proving this device does not expose a usable limit.
+    unsupported_read: Option<String>,
     /// The last look was incomplete. The next complete one makes a decision due.
     unread: bool,
     support: Support,
@@ -408,6 +410,7 @@ impl GpuPowerController {
     /// device is awake and can be asked again.
     pub fn invalidate(&mut self) {
         self.limits = None;
+        self.unsupported_read = None;
         self.support = Support::Unknown;
         self.pending = true;
         self.probe_due = true;
@@ -531,8 +534,12 @@ impl GpuPowerController {
     pub fn defer(&mut self, request: GpuPowerRequest) {
         self.pending = true;
         let source = self.state.as_ref().map(|s| s.source.clone()).unwrap_or_default();
-        if let Support::Unsupported(why) = &self.support {
-            let why = why.clone();
+        let unsupported_why = match &self.support {
+            Support::Unsupported(why) => Some(why.clone()),
+            _ if !self.owns_limit() => self.unsupported_read.clone(),
+            _ => None,
+        };
+        if let Some(why) = unsupported_why {
             self.publish(request, &source, ControlStatus::Unsupported, Some(why));
         } else if request.chosen && request.watts > 0 {
             self.publish(
@@ -647,14 +654,26 @@ impl GpuPowerController {
             Err(err) => {
                 self.missed();
                 self.seen |= err != PowerLimitError::NotSupported;
+                if !self.seen && err == PowerLimitError::NotSupported {
+                    self.unsupported_read = Some(err.describe());
+                }
                 return self.undecided(request, source, err.describe());
             }
         };
 
         let (range, current) = match usable(&limits) {
-            Ok(found) => found,
-            Err(reason) if self.unread => return self.undecided(request, source, reason),
+            Ok(found) => {
+                self.unsupported_read = None;
+                found
+            }
+            Err(reason) if self.unread => {
+                if !self.seen {
+                    self.unsupported_read = Some(reason.clone());
+                }
+                return self.undecided(request, source, reason);
+            }
             Err(reason) => {
+                self.unsupported_read = Some(reason.clone());
                 self.pending = false;
                 return self.publish(request, source, ControlStatus::Unsupported, Some(reason));
             }
@@ -1590,5 +1609,34 @@ pub(crate) mod tests {
         assert_eq!(state.status, ControlStatus::Unsupported);
         assert!(!c.has_control());
         assert_eq!(state.observed, Some(ControlValue::Number(115_000)));
+    }
+
+    #[test]
+    fn unreadable_current_limit_stays_unsupported_while_sleeping_and_rechecks_on_wake() {
+        let (port, mut c) = (FakePort::new(5, 140, 80), controller());
+        port.update(|l| l.current_mw = None);
+        c.reconcile(&port, chosen(60), false);
+        assert_eq!(status(&c), ControlStatus::Unsupported);
+
+        c.defer(chosen(60));
+        let state = c.state().unwrap();
+        assert_eq!(state.status, ControlStatus::Unsupported);
+        assert_eq!(state.observed, None);
+        assert!(state.range.is_some());
+        assert!(c.decision_due());
+
+        port.update(|l| l.current_mw = Some(80_000));
+        c.reconcile(&port, chosen(60), false);
+        assert_eq!(status(&c), ControlStatus::Applied);
+        assert_eq!(port.current(), 60_000);
+
+        let (locked, mut c) = (FakePort::new(60, 60, 60), controller());
+        c.reconcile(&locked, chosen(60), false);
+        assert_eq!(status(&c), ControlStatus::Unsupported);
+        c.defer(chosen(60));
+        assert_eq!(status(&c), ControlStatus::Unsupported);
+        c.invalidate();
+        c.defer(chosen(60));
+        assert_eq!(status(&c), ControlStatus::Deferred);
     }
 }

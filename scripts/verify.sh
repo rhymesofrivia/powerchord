@@ -63,4 +63,18 @@ keyboard = snapshot["config"]["keyboard"]
 if keyboard != dict(effect="breathing", zones=["#a1b2c3"] * 4, brightness=75, timeout_30s=False):
     sys.exit("Mock RGB request did not preserve the normalized settings")
 '
+en_status=$(LC_ALL=en_US.UTF-8 "$bin/powerchord" --socket "$POWERCHORD_SOCKET" status)
+grep -q 'Mode          : Low' <<<"$en_status"
+grep -q 'Battery' <<<"$en_status"
+tr_status=$(LC_ALL=tr_TR.UTF-8 "$bin/powerchord" --socket "$POWERCHORD_SOCKET" status)
+grep -q 'Mod           : Düşük' <<<"$tr_status"
+pipe_stderr=$(mktemp)
+trap 'rm -f -- "$pipe_stderr"; cleanup' EXIT
+"$bin/powerchord" --socket "$POWERCHORD_SOCKET" status 2>"$pipe_stderr" | head -n 1 >/dev/null
+if [[ -s $pipe_stderr ]]; then
+  cat "$pipe_stderr" >&2
+  exit 1
+fi
+rm -f -- "$pipe_stderr"
+trap cleanup EXIT
 echo "Verified release binaries and mock CLI/daemon profile and RGB changes."

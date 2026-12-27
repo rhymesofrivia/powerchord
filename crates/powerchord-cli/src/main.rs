@@ -1,10 +1,13 @@
 mod diagnostics;
 mod display;
+mod locale;
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use locale::CliLocale;
 use powerchord_core::{
     control_id, is_rgb_hex, normalize_hex6, ChargeLimitKind, ChordId, ControlStatus, ControlValue,
     DgpuPowerState, FanMode, KeyboardConfig, MockWorkload,
@@ -216,218 +219,339 @@ fn parse_rgb_color(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Write stdout cleanly, treating a closed downstream pipe as success.
+pub(crate) fn write_stdout(text: &str, loc: CliLocale) -> ExitCode {
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    write_stdout_to(&mut handle, text, loc)
+}
+
+pub(crate) fn write_stdout_to<W: std::io::Write>(
+    writer: &mut W,
+    text: &str,
+    loc: CliLocale,
+) -> ExitCode {
+    match writer.write_all(text.as_bytes()).and_then(|()| writer.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!(
+                "{}: {err}",
+                loc.text("Çıktı yazma hatası", "Output write error")
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Requested GPU power target, what became of it, and the range the device allows right now.
 /// What the hardware reports for a control, with the profile's request if that is something else.
-fn in_force(snap: &SystemSnapshot, id: &str, requested: &str) -> String {
+fn in_force(snap: &SystemSnapshot, id: &str, requested: &str, loc: CliLocale) -> String {
     let name = |value: &str| match value {
-        "on" => "açık".to_string(),
-        "off" => "kapalı".to_string(),
+        "on" => loc.text("açık", "on").to_string(),
+        "off" => loc.text("kapalı", "off").to_string(),
         other => other.to_string(),
     };
     match snap.controls.control(id).and_then(|state| state.observed.as_ref()) {
         Some(ControlValue::Text(observed)) if observed == requested => name(observed),
-        Some(ControlValue::Text(observed)) => {
-            format!("{} (istenen {})", name(observed), name(requested))
-        }
+        Some(ControlValue::Text(observed)) => match loc {
+            CliLocale::Tr => format!("{} (istenen {})", name(observed), name(requested)),
+            CliLocale::En => format!("{} (requested {})", name(observed), name(requested)),
+        },
         // The simulator applies its profile as is.
         _ if snap.is_mock => name(requested),
-        _ => format!("bilinmiyor (istenen {})", name(requested)),
+        _ => match loc {
+            CliLocale::Tr => format!("bilinmiyor (istenen {})", name(requested)),
+            CliLocale::En => format!("unknown (requested {})", name(requested)),
+        },
     }
 }
 
-fn gpu_power_label(snap: &SystemSnapshot) -> String {
+fn gpu_power_label(snap: &SystemSnapshot, loc: CliLocale) -> String {
     let watts = |value: &Option<ControlValue>| match value {
         Some(ControlValue::Number(mw)) => format!("{} W", *mw as f64 / 1000.0),
-        _ => "bilinmiyor".to_string(),
+        _ => loc.text("bilinmiyor", "unknown").to_string(),
     };
     let Some(state) = snap.controls.control(control_id::GPU_POWER_LIMIT) else {
         return if snap.capabilities.has_dgpu_tgp_control {
             // Older daemon without control states.
-            format!("istenen {} W", snap.config.active_profile().dgpu_tgp_limit_w)
+            let target = snap.config.active_profile().dgpu_tgp_limit_w;
+            match loc {
+                CliLocale::Tr => format!("istenen {target} W"),
+                CliLocale::En => format!("requested {target} W"),
+            }
         } else {
-            "firmware denetiminde".to_string()
+            loc.text("firmware denetiminde", "firmware-managed")
+                .to_string()
         };
     };
     let mut label = match state.status {
-        ControlStatus::Applied => format!("{} uygulandı", watts(&state.observed)),
-        ControlStatus::FirmwareDefault if state.observed.is_some() => {
-            format!("firmware varsayılanı ({})", watts(&state.observed))
-        }
-        ControlStatus::FirmwareDefault => "firmware varsayılanı".to_string(),
-        ControlStatus::Unsupported => "desteklenmiyor".to_string(),
-        ControlStatus::Deferred if state.requested.is_none() => {
-            format!("özgün sınır geri yüklenmeyi bekliyor (şu an {})", watts(&state.observed))
-        }
-        ControlStatus::Deferred => format!("{} bekliyor", watts(&state.requested)),
-        _ => format!(
-            "istenen {}, okunan {}",
-            watts(&state.requested),
-            watts(&state.observed)
-        ),
+        ControlStatus::Applied => match loc {
+            CliLocale::Tr => format!("{} uygulandı", watts(&state.observed)),
+            CliLocale::En => format!("{} applied", watts(&state.observed)),
+        },
+        ControlStatus::FirmwareDefault if state.observed.is_some() => match loc {
+            CliLocale::Tr => format!("firmware varsayılanı ({})", watts(&state.observed)),
+            CliLocale::En => format!("firmware default ({})", watts(&state.observed)),
+        },
+        ControlStatus::FirmwareDefault => loc
+            .text("firmware varsayılanı", "firmware default")
+            .to_string(),
+        ControlStatus::Unsupported => loc.text("desteklenmiyor", "unsupported").to_string(),
+        ControlStatus::Deferred if state.requested.is_none() => match loc {
+            CliLocale::Tr => format!(
+                "özgün sınır geri yüklenmeyi bekliyor (şu an {})",
+                watts(&state.observed)
+            ),
+            CliLocale::En => format!(
+                "original limit pending restore (currently {})",
+                watts(&state.observed)
+            ),
+        },
+        ControlStatus::Deferred => match loc {
+            CliLocale::Tr => format!("{} bekliyor", watts(&state.requested)),
+            CliLocale::En => format!("{} pending", watts(&state.requested)),
+        },
+        _ => match loc {
+            CliLocale::Tr => format!(
+                "istenen {}, okunan {}",
+                watts(&state.requested),
+                watts(&state.observed)
+            ),
+            CliLocale::En => format!(
+                "requested {}, observed {}",
+                watts(&state.requested),
+                watts(&state.observed)
+            ),
+        },
     };
     if let Some(range) = &state.range {
-        label.push_str(&format!(
-            "  |  Aralık {} – {} W",
-            range.min as f64 / 1000.0,
-            range.max as f64 / 1000.0
-        ));
+        let min = range.min as f64 / 1000.0;
+        let max = range.max as f64 / 1000.0;
+        match loc {
+            CliLocale::Tr => label.push_str(&format!("  |  Aralık {min} – {max} W")),
+            CliLocale::En => label.push_str(&format!("  |  Range {min} – {max} W")),
+        }
     }
     label
 }
 
-fn charge_limit_label(snap: &SystemSnapshot) -> Option<String> {
+fn charge_limit_label(snap: &SystemSnapshot, loc: CliLocale) -> Option<String> {
     let limit = snap.controls.battery.charge_limit.as_ref()?;
     let kind = match (limit.kind, limit.percent) {
-        (ChargeLimitKind::PercentThreshold, Some(pct)) => format!("%{pct} eşiği"),
-        (ChargeLimitKind::PercentThreshold, None) if limit.observations.is_empty() => {
-            "yüzde eşiği".to_string()
-        }
-        (ChargeLimitKind::PercentThreshold, None) => format!("yüzde eşiği: {}", limit.describe()),
-        (ChargeLimitKind::LongLife, _) => "uzun ömür modu (seviyeyi firmware belirler)".into(),
-        (ChargeLimitKind::Conservation, _) => "koruma modu (seviyeyi firmware belirler)".into(),
-        _ => "üretici koruma modu".to_string(),
+        (ChargeLimitKind::PercentThreshold, Some(pct)) => match loc {
+            CliLocale::Tr => format!("%{pct} eşiği"),
+            CliLocale::En => format!("{pct}% threshold"),
+        },
+        (ChargeLimitKind::PercentThreshold, None) if limit.observations.is_empty() => loc
+            .text("yüzde eşiği", "percentage threshold")
+            .to_string(),
+        (ChargeLimitKind::PercentThreshold, None) => match loc {
+            CliLocale::Tr => format!("yüzde eşiği: {}", limit.describe()),
+            CliLocale::En => format!("percentage threshold: {}", limit.describe()),
+        },
+        (ChargeLimitKind::LongLife, _) => loc
+            .text(
+                "uzun ömür modu (seviyeyi firmware belirler)",
+                "long-life mode (firmware-defined level)",
+            )
+            .into(),
+        (ChargeLimitKind::Conservation, _) => loc
+            .text(
+                "koruma modu (seviyeyi firmware belirler)",
+                "conservation mode (firmware-defined level)",
+            )
+            .into(),
+        _ => loc
+            .text("üretici koruma modu", "manufacturer protection mode")
+            .to_string(),
     };
     let state = match limit.enabled {
-        Some(true) => "açık",
-        Some(false) => "kapalı",
-        None => "bilinmiyor",
+        Some(true) => loc.text("açık", "on"),
+        Some(false) => loc.text("kapalı", "off"),
+        None => loc.text("bilinmiyor", "unknown"),
     };
     Some(format!("{state} · {kind}"))
 }
 
-fn is_english_locale(raw: &str) -> bool {
-    raw.trim() == "en"
-}
-
-fn use_english_profile_names() -> bool {
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
-    // The native GUI mirrors its selected language here for tray-only launches.
-    config_dir
-        .and_then(|dir| std::fs::read_to_string(dir.join("co.syndice.powerchord/tray-locale")).ok())
-        .is_some_and(|raw| is_english_locale(&raw))
-}
-
-fn print_snapshot(snap: &SystemSnapshot) {
+fn render_snapshot(snap: &SystemSnapshot, loc: CliLocale) -> String {
     let t = &snap.telemetry;
     let profile = snap.config.active_profile();
     let dgpu_label = match t.dgpu_power_state {
-        DgpuPowerState::D3Cold => "D3cold (0.0W Uykuda)".to_string(),
+        DgpuPowerState::D3Cold => loc
+            .text("D3cold (0.0W Uykuda)", "D3cold (0.0W Asleep)")
+            .to_string(),
         DgpuPowerState::D0Active => format!("D0 Active ({:.1}W)", t.dgpu_power_w),
     };
     let eta = t
         .estimated_hours_remaining
-        .map(|h| format!("{h:.1} sa"))
-        .unwrap_or_else(|| if t.on_ac_power { "Şarjda" } else { "-" }.to_string());
+        .map(|h| match loc {
+            CliLocale::Tr => format!("{h:.1} sa"),
+            CliLocale::En => format!("{h:.1} h"),
+        })
+        .unwrap_or_else(|| {
+            if t.on_ac_power {
+                loc.text("Şarjda", "Charging")
+            } else {
+                "-"
+            }
+            .to_string()
+        });
 
     // Validity comes from the additive report; an older daemon does not send one.
     let battery = &snap.controls.battery;
     let has_report = snap.controls != Default::default();
     let battery_pct = if has_report && battery.pct.is_none() {
-        "bilinmiyor".to_string()
+        loc.text("bilinmiyor", "unknown").to_string()
     } else {
         format!("{:.0}%", t.battery_pct)
     };
     let supply = match (has_report, battery.external_power) {
-        (true, None) => "Güç kaynağı bilinmiyor",
-        _ if t.on_ac_power => "AC Şarjda",
-        _ => "Pilde",
+        (true, None) => loc.text("Güç kaynağı bilinmiyor", "Power source unknown"),
+        _ if t.on_ac_power => loc.text("AC Şarjda", "AC Charging"),
+        _ => loc.text("Pilde", "On battery"),
     };
 
-    println!("PowerChord — {} {}", snap.device.vendor, snap.device.model);
-    println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    if use_english_profile_names() {
-        println!("  Mode          : {}", snap.active_chord.display_name_en());
-    } else {
-        println!("  Mod           : {}", snap.active_chord.display_name_tr());
-    }
-    println!(
+    let mut out = String::new();
+    let _ = writeln!(out, "PowerChord — {} {}", snap.device.vendor, snap.device.model);
+    let _ = writeln!(out, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    let _ = match loc {
+        CliLocale::Tr => writeln!(out, "  Mod           : {}", snap.active_chord.display_name_tr()),
+        CliLocale::En => writeln!(out, "  Mode          : {}", snap.active_chord.display_name_en()),
+    };
+    let _ = writeln!(
+        out,
         "  Backend       : {}{}{}",
         snap.backend_name,
         if snap.is_mock { " [sim]" } else { "" },
-        if snap.read_only { " [sizin için salt-okunur]" } else { "" }
+        if snap.read_only {
+            loc.text(" [sizin için salt-okunur]", " [read-only for you]")
+        } else {
+            ""
+        }
     );
-    println!(
-        "  CPU           : {}  |  Yük {:.0}%  |  EPP {}  |  Boost {}",
-        diagnostics::cpu_temp_summary(t),
+    let _ = writeln!(
+        out,
+        "  CPU           : {}  |  {} {:.0}%  |  EPP {}  |  Boost {}",
+        diagnostics::cpu_temp_summary(t, loc),
+        loc.text("Yük", "Load"),
         t.cpu_usage_pct,
-        in_force(snap, control_id::CPU_EPP, &profile.cpu_epp.to_string()),
-        in_force(snap, control_id::CPU_BOOST, if profile.cpu_boost { "on" } else { "off" })
+        in_force(snap, control_id::CPU_EPP, &profile.cpu_epp.to_string(), loc),
+        in_force(
+            snap,
+            control_id::CPU_BOOST,
+            if profile.cpu_boost { "on" } else { "off" },
+            loc,
+        )
     );
     if t.dgpu_power_state == DgpuPowerState::D3Cold {
-        println!(
-            "  dGPU ({})  : {}",
-            snap.device.dgpu_model, dgpu_label
-        );
+        let _ = writeln!(out, "  dGPU ({})  : {}", snap.device.dgpu_model, dgpu_label);
     } else {
-        println!(
-            "  dGPU ({})  : {:.1} °C  |  Yük {:.0}%  |  {}",
+        let _ = writeln!(
+            out,
+            "  dGPU ({})  : {:.1} °C  |  {} {:.0}%  |  {}",
             snap.device.dgpu_model,
             t.gpu_temp_c,
+            loc.text("Yük", "Load"),
             t.gpu_usage_pct,
             dgpu_label
         );
     }
     if snap.capabilities.has_dgpu {
-        println!("  GPU güç hedefi: {}", gpu_power_label(snap));
+        let _ = writeln!(
+            out,
+            "  {}: {}",
+            loc.text("GPU güç hedefi", "GPU Power Cap "),
+            gpu_power_label(snap, loc)
+        );
     }
-    println!(
-        "  Fanlar        : Mod {}  |  {}",
+    let _ = writeln!(
+        out,
+        "  {}: {} {}  |  {}",
+        loc.text("Fanlar        ", "Fans          "),
+        loc.text("Mod", "Mode"),
         profile.fan_mode,
-        diagnostics::fan_summary(t)
+        diagnostics::fan_summary(t, loc)
     );
-    println!(
-        "  Pil           : {battery_pct}  |  {supply}  |  {:.1} W  |  Kalan: {eta}",
-        t.battery_power_w
+    let _ = writeln!(
+        out,
+        "  {}: {battery_pct}  |  {supply}  |  {:.1} W  |  {}: {eta}",
+        loc.text("Pil           ", "Battery       "),
+        t.battery_power_w,
+        loc.text("Kalan", "Remaining")
     );
-    if let Some(limit) = charge_limit_label(snap) {
-        println!("  Şarj sınırı   : {limit}");
+    if let Some(limit) = charge_limit_label(snap, loc) {
+        let _ = writeln!(
+            out,
+            "  {}: {limit}",
+            loc.text("Şarj sınırı   ", "Charge Limit  ")
+        );
     }
-    println!("  Ekran Yenileme: {}", display::refresh_summary(snap));
+    let _ = writeln!(
+        out,
+        "  {}: {}",
+        loc.text("Ekran Yenileme", "Display Rate  "),
+        display::refresh_summary(snap, loc)
+    );
     if snap.is_mock {
-        println!(
-            "  Simülasyon    : HDMI={}  Discord={}  AC={}  Yük={}",
+        let _ = writeln!(
+            out,
+            "  {}: HDMI={}  Discord={}  AC={}  {}={}",
+            loc.text("Simülasyon    ", "Simulation    "),
             if snap.sim.hdmi_connected { "on" } else { "off" },
             if snap.sim.discord_gpu_hog { "on" } else { "off" },
             if snap.sim.on_ac_power { "on" } else { "off" },
+            loc.text("Yük", "Load"),
             snap.sim.workload
         );
     } else if !snap.capabilities.dgpu_wired_outputs.is_empty() {
-        println!(
-            "  dGPU Çıkışları: {} (bağlı: {})",
+        let _ = writeln!(
+            out,
+            "  {}: {} ({}: {})",
+            loc.text("dGPU Çıkışları", "dGPU Outputs  "),
             snap.capabilities.dgpu_wired_outputs.join(", "),
-            if snap.sim.hdmi_connected { "evet" } else { "hayır" }
+            loc.text("bağlı", "connected"),
+            if snap.sim.hdmi_connected {
+                loc.text("evet", "yes")
+            } else {
+                loc.text("hayır", "no")
+            }
         );
     }
     if !t.dgpu_processes.is_empty() {
-        println!("  dGPU Süreçleri:");
+        let _ = writeln!(
+            out,
+            "  {}:",
+            loc.text("dGPU Süreçleri", "dGPU Processes")
+        );
         for proc_info in &t.dgpu_processes {
-            println!(
+            let _ = writeln!(
+                out,
                 "    - {} (PID {}, {} MB VRAM)",
                 proc_info.name, proc_info.pid, proc_info.vram_mb
             );
         }
     }
     if !t.warnings.is_empty() {
-        println!("  Uyarılar:");
+        let _ = writeln!(out, "  {}:", loc.text("Uyarılar", "Warnings"));
         for warning in &t.warnings {
-            println!("    ! {warning}");
+            let _ = writeln!(out, "    ! {warning}");
         }
     }
+    out
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let loc = locale::detect();
     let socket = cli.socket.unwrap_or_else(default_socket_path);
 
     let (request, json_mode) = match cli.command {
         Command::Display {
             action: DisplayAction::Status,
-        } => return display::status(&socket),
-        Command::SessionAgent => display::session_agent(socket),
-        Command::Diagnostics { json } => return diagnostics::run(json),
+        } => return display::status(&socket, loc),
+        Command::SessionAgent => display::session_agent(socket, loc),
+        Command::Diagnostics { json } => return diagnostics::run(json, loc),
         Command::Status { json } => (IpcRequest::GetSnapshot, json),
         Command::Mode { mode } => (
             IpcRequest::SetChord {
@@ -496,24 +620,33 @@ fn main() -> ExitCode {
         Ok(IpcResponse::Ok { snapshot }) => {
             if json_mode {
                 match serde_json::to_string_pretty(&snapshot) {
-                    Ok(s) => println!("{s}"),
+                    Ok(mut s) => {
+                        s.push('\n');
+                        write_stdout(&s, loc)
+                    }
                     Err(err) => {
-                        eprintln!("JSON serileştirme hatası: {err}");
-                        return ExitCode::FAILURE;
+                        eprintln!(
+                            "{}: {err}",
+                            loc.text("JSON serileştirme hatası", "JSON serialization error")
+                        );
+                        ExitCode::FAILURE
                     }
                 }
             } else {
-                print_snapshot(&snapshot);
+                write_stdout(&render_snapshot(&snapshot, loc), loc)
             }
-            ExitCode::SUCCESS
         }
         Ok(IpcResponse::Error { message }) => {
-            eprintln!("Hata: {message}");
+            eprintln!("{}: {message}", loc.text("Hata", "Error"));
             ExitCode::FAILURE
         }
         Err(err) => {
             eprintln!(
-                "powerchordd servisine bağlanılamadı ({}): {err}",
+                "{} ({}): {err}",
+                loc.text(
+                    "powerchordd servisine bağlanılamadı",
+                    "Could not connect to powerchordd",
+                ),
                 socket.display()
             );
             ExitCode::FAILURE
@@ -571,26 +704,111 @@ mod tests {
     #[test]
     fn status_does_not_present_a_request_as_active() {
         let mut snap = MockNitro16Backend::in_memory().snapshot();
-        assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), "power");
+        assert_eq!(in_force(&snap, control_id::CPU_EPP, "power", CliLocale::Tr), "power");
         snap.is_mock = false;
         let mut epp = ControlState::new(control_id::CPU_EPP, "cpu", "", "test");
-        assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), "bilinmiyor (istenen power)");
-        for (observed, expected) in [
-            ("power", "power"),
-            ("balance_performance", "balance_performance (istenen power)"),
+        assert_eq!(
+            in_force(&snap, control_id::CPU_EPP, "power", CliLocale::Tr),
+            "bilinmiyor (istenen power)"
+        );
+        assert_eq!(
+            in_force(&snap, control_id::CPU_EPP, "power", CliLocale::En),
+            "unknown (requested power)"
+        );
+        for (observed, expected_tr, expected_en) in [
+            ("power", "power", "power"),
+            (
+                "balance_performance",
+                "balance_performance (istenen power)",
+                "balance_performance (requested power)",
+            ),
         ] {
             epp.observed = Some(ControlValue::Text(observed.to_string()));
             snap.controls.controls = vec![epp.clone()];
-            assert_eq!(in_force(&snap, control_id::CPU_EPP, "power"), expected);
+            assert_eq!(in_force(&snap, control_id::CPU_EPP, "power", CliLocale::Tr), expected_tr);
+            assert_eq!(in_force(&snap, control_id::CPU_EPP, "power", CliLocale::En), expected_en);
         }
     }
 
     #[test]
-    fn locale_preference_trims_trailing_whitespace() {
-        assert!(is_english_locale("en"));
-        assert!(is_english_locale("en\n"));
-        assert!(!is_english_locale("tr"));
-        assert!(!is_english_locale(""));
+    fn write_stdout_ignores_broken_pipe_and_reports_other_errors() {
+        struct FailWriter(std::io::ErrorKind);
+        impl std::io::Write for FailWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(self.0, "simulated"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut broken = FailWriter(std::io::ErrorKind::BrokenPipe);
+        assert_eq!(write_stdout_to(&mut broken, "hello\n", CliLocale::En), ExitCode::SUCCESS);
+
+        let mut other = FailWriter(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(write_stdout_to(&mut other, "hello\n", CliLocale::En), ExitCode::FAILURE);
+    }
+
+    #[test]
+    fn renders_snapshot_in_turkish_and_english() {
+        let mut snap = MockNitro16Backend::in_memory().snapshot();
+        snap.active_chord = ChordId::MaxLlm;
+        snap.is_mock = false;
+        snap.telemetry.dgpu_power_state = DgpuPowerState::D3Cold;
+        snap.capabilities.has_dgpu = true;
+        snap.capabilities.dgpu_wired_outputs = vec!["HDMI-A-2".into()];
+        snap.controls.battery.charge_limit = Some(powerchord_core::ChargeLimitInfo {
+            kind: ChargeLimitKind::Conservation,
+            enabled: Some(true),
+            percent: None,
+            devices: vec!["BAT1".into()],
+            observations: vec![],
+        });
+        snap.controls.controls = vec![ControlState::new(
+            control_id::GPU_POWER_LIMIT,
+            "pci:test",
+            "mW",
+            "nvml",
+        )
+        .finish(ControlStatus::Unsupported, Some("locked".into()))];
+
+        let tr = render_snapshot(&snap, CliLocale::Tr);
+        for part in [
+            "Mod           : Yüksek",
+            "Yük ",
+            "D3cold (0.0W Uykuda)",
+            "GPU güç hedefi: desteklenmiyor",
+            "Fanlar",
+            "Pil",
+            "Şarj sınırı",
+            "Ekran Yenileme",
+            "dGPU Çıkışları",
+        ] {
+            assert!(tr.contains(part), "missing `{part}` in:\n{tr}");
+        }
+
+        let en = render_snapshot(&snap, CliLocale::En);
+        for part in [
+            "Mode          : High",
+            "Load ",
+            "D3cold (0.0W Asleep)",
+            "GPU Power Cap : unsupported",
+            "Fans",
+            "Battery",
+            "Charge Limit",
+            "Display Rate",
+            "dGPU Outputs",
+            "conservation mode (firmware-defined level)",
+        ] {
+            assert!(en.contains(part), "missing `{part}` in:\n{en}");
+        }
+
+        snap.controls.controls = vec![{
+            let mut s = ControlState::new(control_id::GPU_POWER_LIMIT, "pci:test", "mW", "nvml");
+            s.requested = Some(ControlValue::Number(60_000));
+            s.finish(ControlStatus::Deferred, None)
+        }];
+        assert!(gpu_power_label(&snap, CliLocale::En).contains("60 W pending"));
+        assert!(gpu_power_label(&snap, CliLocale::Tr).contains("60 W bekliyor"));
     }
 
     #[test]
