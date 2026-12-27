@@ -97,8 +97,8 @@ exec powerchord-gui --minimized
 | --- | --- | --- | ---: |
 | Düşük | `low` | Sleep (D3cold) | 60 Hz |
 | Orta | `medium` | Cool pacing (~62% max clock, ~75 °C) | 165 Hz |
-| High | `max-llm` | Efficient cap (~80% max clock, ≤86 °C) | 165 Hz |
-| Unleashed | `max` | Uncapped (firmware ceiling) | 165 Hz |
+| High | `high` | Efficient cap (~80% max clock, ≤86 °C) | 165 Hz |
+| Unleashed | `unleashed` | Uncapped (firmware ceiling) | 165 Hz |
 
 On GPUs that support writable power limits, you can set an explicit wattage with `powerchord tgp <W>` (and `default` to clear). On locked mobile VBIOS GPUs, PowerChord shows the active firmware ceiling alongside live wattage and applies the proportional clock/thermal pacing above automatically — never waking a sleeping GPU, and resetting on shutdown. In **Pil & GPU**, you can pick which profile activates automatically for **Gaming** and **Local LLM** workloads. On Acer Nitro v4 laptops, the physical mode key cycles **Medium → High → Unleashed** with synced EC LED colors (`yellow → red → purple`). A panel without the requested rate keeps its current mode. In **Manuel**, the slider sets a floor so the fan can still accelerate as temperatures rise.
 

@@ -96,9 +96,10 @@ enum Command {
 enum ModeArg {
     Low,
     Medium,
-    Max,
-    #[value(name = "max-llm")]
-    MaxLlm,
+    #[value(alias = "max-llm")]
+    High,
+    #[value(alias = "max")]
+    Unleashed,
 }
 
 impl From<ModeArg> for ChordId {
@@ -106,8 +107,8 @@ impl From<ModeArg> for ChordId {
         match value {
             ModeArg::Low => ChordId::Low,
             ModeArg::Medium => ChordId::Medium,
-            ModeArg::Max => ChordId::Max,
-            ModeArg::MaxLlm => ChordId::MaxLlm,
+            ModeArg::High => ChordId::MaxLlm,
+            ModeArg::Unleashed => ChordId::Max,
         }
     }
 }
@@ -522,6 +523,22 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
     use powerchord_core::{ControlState, HardwareBackend, MockNitro16Backend};
+
+    #[test]
+    fn mode_names_and_legacy_aliases_select_the_same_profiles() {
+        for (name, expected) in [
+            ("high", ChordId::MaxLlm),
+            ("max-llm", ChordId::MaxLlm),
+            ("unleashed", ChordId::Max),
+            ("max", ChordId::Max),
+        ] {
+            let cli = Cli::try_parse_from(["powerchord", "mode", name]).unwrap();
+            let Command::Mode { mode } = cli.command else {
+                panic!("expected a mode command");
+            };
+            assert_eq!(ChordId::from(mode), expected);
+        }
+    }
 
     #[test]
     fn rgb_cli_rejects_malformed_hex_before_connecting() {

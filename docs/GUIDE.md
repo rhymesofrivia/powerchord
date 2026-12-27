@@ -31,14 +31,14 @@ In the same shell, launch the app and switch profiles. **Yüksek** should become
 ```bash
 XDG_CONFIG_HOME="$demo/config" XDG_DATA_HOME="$demo/data" XDG_CACHE_HOME="$demo/cache" \
   ./target/debug/powerchord-gui --dev-mock &
-./target/debug/powerchord mode max-llm
+./target/debug/powerchord mode high
 ./target/debug/powerchord sim workload llm
 ./target/debug/powerchord status --json
 ```
 
 Use `sim workload idle` to cool down, `sim hdmi on` to simulate an external monitor, or `sim ac off` to simulate unplugging. The CLI accepts `fan auto`, `fan max` and `fan custom`. The GUI implements **Manuel** by adjusting the lower bound of a custom curve.
 
-The profile name in `powerchord status` follows the saved GUI language (Turkish by default). Commands and `status --json` use stable IDs such as `max-llm` and `max`.
+The profile name in `powerchord status` follows the saved GUI language (Turkish by default). Use `powerchord mode high` or `powerchord mode unleashed`. The older commands `mode max-llm` and `mode max` still work, and `status --json` retains the same profile IDs.
 
 Quit the GUI from the tray with **Çıkış**. Stop the test daemon in the original shell.
 
