@@ -51,6 +51,8 @@ remove_file() {
   rm -f -- "$root${3:?}" "$root${3:?}.powerchord-new"
 }
 powerchord_files remove_file
+# Remove the app directory only when its own files were the last entries.
+rmdir --ignore-fail-on-non-empty -- "$root/usr/share/licenses/powerchord" 2>/dev/null || true
 
 # state and damx are set by services.sh.
 # shellcheck disable=SC2154

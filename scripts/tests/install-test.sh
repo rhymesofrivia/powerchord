@@ -411,6 +411,16 @@ run_install --no-init || fail "install"
 [[ $(installed_version) == 1 ]] || fail "files missing"
 run_uninstall --no-init || fail "uninstall"
 expect_clean
+[[ ! -e $POWERCHORD_TEST_ROOT/usr/share/licenses/powerchord ]] || fail "license directory is left behind"
+[[ ! -e $FAKE/log ]] || fail "systemctl was called"
+
+begin no-init-keeps-unrelated-licenses
+run_install --no-init || fail "install"
+license_dir=$POWERCHORD_TEST_ROOT/usr/share/licenses/powerchord
+printf 'local notice\n' >"$license_dir/local-notice"
+run_uninstall --no-init || fail "uninstall"
+expect_clean
+[[ $(cat "$license_dir/local-notice") == 'local notice' ]] || fail "unrelated license file was removed or changed"
 [[ ! -e $FAKE/log ]] || fail "systemctl was called"
 
 begin no-init-is-a-transaction
